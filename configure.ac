@@ -11,9 +11,9 @@ AC_PROG_CC
 AC_CHECK_TOOL(AR, ar, [AC_MSG_ERROR([No ar found.  Huh?])])
 
 # BSD locations for headers and libraries from packages, Linux locations for self-compiled stuff.
-CPPFLAGS="$CPPFLAGS -I/usr/local/include"
-LDFLAGS="$LDFLAGS -L/usr/local/lib"
-
+# NOTE: Commented out for cross-compilation to iPhoneOS 1 (these are host paths)
+# CPPFLAGS="$CPPFLAGS -I/usr/local/include"
+# LDFLAGS="$LDFLAGS -L/usr/local/lib"
 # Checks for libraries.
 AC_SEARCH_LIBS([clock_gettime], [rt])
 
