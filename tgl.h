@@ -188,6 +188,7 @@ struct tgl_state {
   struct tgl_dc *DC_working;
   int max_dc_num;
   int dc_working_num;
+  int num_dc_unauthorized;  // retry counter for check_authorized timeout
   int enable_pfs;
   int temp_key_expire_time;
 

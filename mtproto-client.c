@@ -129,8 +129,10 @@ static int encrypt_packet_buffer (struct tgl_state *TLS, struct tgl_dc *DC) {
 }
 
 static int encrypt_packet_buffer_aes_unauth (const char server_nonce[16], const char hidden_client_nonce[32]) {
-  tgl_init_aes_unauth (server_nonce, hidden_client_nonce, 1);
-  return tgl_pad_aes_encrypt ((char *) packet_buffer, (packet_ptr - packet_buffer) * 4, (char *) encrypt_buffer, ENCRYPT_BUFFER_INTS * 4);
+  unsigned char key_raw[256]; // TGLC_aes_key size (opaque struct)
+  unsigned char iv[32];
+  tgl_init_aes_unauth_ex (server_nonce, hidden_client_nonce, 1, key_raw, iv);
+  return tgl_pad_aes_encrypt_ex (key_raw, iv, (char *) packet_buffer, (packet_ptr - packet_buffer) * 4, (char *) encrypt_buffer, ENCRYPT_BUFFER_INTS * 4);
 }
 
 //
@@ -296,6 +298,7 @@ static void send_req_dh_packet (struct tgl_state *TLS, struct connection *c, TGL
 // client_DH_inner_data#6643b654 nonce:int128 server_nonce:int128 retry_id:long g_b:string = Client_DH_Inner_Data
 static void send_dh_params (struct tgl_state *TLS, struct connection *c, TGLC_bn *dh_prime, TGLC_bn *g_a, int g, int temp_key) {
   struct tgl_dc *DC = TLS->net_methods->get_dc (c);
+  double t0, t1, t2;
 
   clear_packet ();
   packet_ptr += 5;
@@ -312,14 +315,17 @@ static void send_dh_params (struct tgl_state *TLS, struct connection *c, TGLC_bn
   TGLC_bn *dh_power = TGLC_bn_bin2bn ((unsigned char *)s_power, 256, 0);
   ensure_ptr (dh_power);
 
+  t0 = tglt_get_double_time ();
   TGLC_bn *y = TGLC_bn_new ();
   ensure_ptr (y);
   ensure (TGLC_bn_mod_exp (y, dh_g, dh_power, dh_prime, TLS->TGLC_bn_ctx));
+  t1 = tglt_get_double_time ();
   out_bignum (y);
   TGLC_bn_free (y);
 
   TGLC_bn *auth_key_num = TGLC_bn_new ();
   ensure (TGLC_bn_mod_exp (auth_key_num, g_a, dh_power, dh_prime, TLS->TGLC_bn_ctx));
+  t2 = tglt_get_double_time ();
   int l = TGLC_bn_num_bytes (auth_key_num);
   assert (l >= 250 && l <= 256);
   assert (TGLC_bn_bn2bin (auth_key_num, (unsigned char *)(temp_key ? DC->temp_auth_key : DC->auth_key)));
@@ -328,6 +334,7 @@ static void send_dh_params (struct tgl_state *TLS, struct connection *c, TGLC_bn
     memmove (key + 256 - l, key, l);
     memset (key, 0, 256 - l);
   }
+  vlogprintf (E_WARNING, "DH mod_exp timing: g^a=%.3fs, g_a^a=%.3fs, total=%.3fs (DC#%d)\n", t1-t0, t2-t1, t2-t0, DC->id);
 
   TGLC_bn_free (dh_power);
   TGLC_bn_free (auth_key_num);
@@ -454,7 +461,9 @@ static int process_dh_answer (struct tgl_state *TLS, struct connection *c, char 
     return -1;
   }
 
-  tgl_init_aes_unauth (DC->server_nonce, DC->new_nonce, 0);
+  unsigned char aes_key_raw_dec[256];
+  unsigned char aes_iv_dec[32];
+  tgl_init_aes_unauth_ex (DC->server_nonce, DC->new_nonce, 0, aes_key_raw_dec, aes_iv_dec);
 
   int l = prefetch_strlen ();
   assert (l >= 0);
@@ -462,7 +471,7 @@ static int process_dh_answer (struct tgl_state *TLS, struct connection *c, char 
     vlogprintf (E_ERROR, "non-empty encrypted part expected\n");
     return -1;
   }
-  l = tgl_pad_aes_decrypt (fetch_str (l), l, (char *) decrypt_buffer, DECRYPT_BUFFER_INTS * 4 - 16);
+  l = tgl_pad_aes_decrypt_ex (aes_key_raw_dec, aes_iv_dec, fetch_str (l), l, (char *) decrypt_buffer, DECRYPT_BUFFER_INTS * 4 - 16);
   assert (in_ptr == in_end);
 
   in_ptr = decrypt_buffer + 5;

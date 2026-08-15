@@ -375,6 +375,15 @@ void tgl_init_aes_unauth (const char server_nonce[16], const char hidden_client_
 void tgl_init_aes_auth (char auth_key[192], char msg_key[16], int encrypt);
 int tgl_pad_aes_encrypt (char *from, int from_len, char *to, int size);
 int tgl_pad_aes_decrypt (char *from, int from_len, char *to, int size);
+
+/* Per-connection (thread-safe) versions that avoid static key/IV data race.
+   Use opaque pointer for TGLC_aes_key to avoid including crypto/aes.h here. */
+void tgl_init_aes_unauth_ex (const char server_nonce[16], const char hidden_client_nonce[32], int encrypt,
+                              void *key, unsigned char iv[32]);
+int tgl_pad_aes_encrypt_ex (void *key, unsigned char iv[32],
+                             char *from, int from_len, char *to, int size);
+int tgl_pad_aes_decrypt_ex (void *key, unsigned char iv[32],
+                             char *from, int from_len, char *to, int size);
 /*
 static inline void hexdump_in (void) {
   hexdump (in_ptr, in_end);

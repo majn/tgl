@@ -152,6 +152,12 @@ static int alarm_query (struct tgl_state *TLS, struct query *q) {
       TLS->queries_tree = tree_delete_query (TLS->queries_tree, q);
     }
     q->session = q->DC->sessions[0];
+    if (!q->session) {
+      // DC not yet authorized (e.g., after PHONE_MIGRATE), reschedule
+      vlogprintf (E_DEBUG, "alarm_query: DC #%d has no session, rescheduling\n", q->DC->id);
+      TLS->timer_methods->insert (q->ev, 0.5);
+      return 0;
+    }
     long long old_id = q->msg_id;
     q->msg_id = tglmp_encrypt_send_message (TLS, q->session->c, q->data, q->data_len, (q->flags & QUERY_FORCE_SEND) | 1);
     vlogprintf (E_NOTICE, "Resent query #%" INT64_PRINTF_MODIFIER "d as #%" INT64_PRINTF_MODIFIER "d of size %d to DC %d\n", old_id, q->msg_id, 4 * q->data_len, q->DC->id);
@@ -349,13 +355,17 @@ int tglq_query_error (struct tgl_state *TLS, long long id) {
           if (i > 0 && i < TGL_MAX_DC_NUM) {
             bl_do_set_working_dc (TLS, i);
             q->flags &= ~QUERY_ACK_RECEIVED;
-            //q->session_id = 0;
-            //struct tgl_dc *DC = q->DC;
-            //if (!(DC->flags & 4) && !(q->flags & QUERY_FORCE_SEND)) {
             q->session_id = 0;
-            //}
             q->DC = TLS->DC_working;
-            TLS->timer_methods->insert (q->ev, 0);
+            // New DC may not be authorized - authorize it first
+            if (!tgl_authorized_dc (TLS, TLS->DC_working)) {
+              vlogprintf (E_DEBUG, "PHONE_MIGRATE: authorizing new DC #%d before retry\n", i);
+              tgl_dc_authorize (TLS, TLS->DC_working);
+              // Schedule retry after a brief delay to allow connection setup
+              TLS->timer_methods->insert (q->ev, 0.5);
+            } else {
+              TLS->timer_methods->insert (q->ev, 0);
+            }
             error_handled = 1;
             res = 1;
           }
@@ -5001,11 +5011,19 @@ void tgl_do_abort_exchange (struct tgl_state *TLS, struct tgl_secret_chat *E) {
 
 void tgl_started_cb (struct tgl_state *TLS, void *arg, int success) {
   if (!success) {
-    vlogprintf (E_ERROR, "login problem: error #%d (%s)\n", TLS->error_code, TLS->error);
-    if (TLS->callback.on_failed_login) {
-      TLS->callback.on_failed_login (TLS);
+    // success=0 can mean the diff lock was already held (benign race from
+    // parallel DC auth paths). Only fire on_failed_login if we have a real error.
+    if (TLS->started) {
+      vlogprintf (E_DEBUG, "tgl_started_cb: already started, ignoring duplicate\n");
+    } else if (TLS->error_code) {
+      vlogprintf (E_ERROR, "login problem: error #%d (%s)\n", TLS->error_code, TLS->error);
+      if (TLS->callback.on_failed_login) {
+        TLS->callback.on_failed_login (TLS);
+      } else {
+        assert (success);
+      }
     } else {
-      assert (success);
+      vlogprintf (E_DEBUG, "tgl_started_cb: success=0 but no error (race condition)\n");
     }
     return;
   }
@@ -5017,17 +5035,26 @@ void tgl_started_cb (struct tgl_state *TLS, void *arg, int success) {
 
 void tgl_export_auth_callback (struct tgl_state *TLS, void *arg, int success) {
   if (!success) {
-    vlogprintf (E_ERROR, "login problem: error #%d (%s)\n", TLS->error_code, TLS->error);
-    if (TLS->callback.on_failed_login) {
-      TLS->callback.on_failed_login (TLS);
-    } else {
-      assert (success);
-    }
+    vlogprintf (E_WARNING, "export_auth failed for DC#%d: error #%d (%s)\n",
+                ((struct tgl_dc *)arg)->id, TLS->error_code, TLS->error);
     return;
   }
   int i;
-  for (i = 0; i <= TLS->max_dc_num; i++) if (TLS->DC_list[i] && !tgl_signed_dc (TLS, TLS->DC_list[i])) {
+  // Only check DCs that are authorized - skip DCs we never authorized
+  for (i = 0; i <= TLS->max_dc_num; i++) {
+    if (TLS->DC_list[i] && tgl_authorized_dc (TLS, TLS->DC_list[i]) && !tgl_signed_dc (TLS, TLS->DC_list[i])) {
+      return;
+    }
+  }
+  /* All DCs signed - but if we've already started (timeout path fired first), skip */
+  if (TLS->started || (TLS->locks & TGL_LOCK_DIFF)) {
+    vlogprintf (E_DEBUG, "export_auth_callback: already started, skipping\n");
     return;
+  }
+  /* Cancel the timeout timer if still pending */
+  if (TLS->ev_login) {
+    TLS->timer_methods->free (TLS->ev_login);
+    TLS->ev_login = NULL;
   }
   if (TLS->callback.logged_in) {
     TLS->callback.logged_in (TLS);
@@ -5037,20 +5064,79 @@ void tgl_export_auth_callback (struct tgl_state *TLS, void *arg, int success) {
   tgl_do_get_difference (TLS, 0, tgl_started_cb, 0);
 }
 
+static void tgl_export_all_auth_timeout_cb (struct tgl_state *TLS, void *arg);
+
 void tgl_export_all_auth (struct tgl_state *TLS) {
   int i;
   int ok = 1;
-  for (i = 0; i <= TLS->max_dc_num; i++) if (TLS->DC_list[i] && !tgl_signed_dc (TLS, TLS->DC_list[i])) {
-    tgl_do_export_auth (TLS, i, tgl_export_auth_callback, TLS->DC_list[i]);
-    ok = 0;
+  for (i = 0; i <= TLS->max_dc_num; i++) {
+    if (TLS->DC_list[i] && !tgl_signed_dc (TLS, TLS->DC_list[i])) {
+      // Only export auth for DCs that are at least authorized (have auth_key)
+      // Unauthorized DCs can't have auth exported and would fail with assert(0)
+      if (tgl_authorized_dc (TLS, TLS->DC_list[i])) {
+        tgl_do_export_auth (TLS, i, tgl_export_auth_callback, TLS->DC_list[i]);
+        ok = 0;
+      }
+    }
   }
   if (ok) {
-    if (TLS->callback.logged_in) {
+    if (TLS->callback.logged_in && !(TLS->locks & TGL_LOCK_DIFF)) {
       TLS->callback.logged_in (TLS);
     }
+    if (!(TLS->locks & TGL_LOCK_DIFF)) {
+      tglm_send_all_unsent (TLS);
+      tgl_do_get_difference (TLS, 0, tgl_started_cb, 0);
+    }
+  } else {
+    // Set a timeout: if not all DCs sign within 10 seconds, proceed anyway
+    // with whatever DCs managed to authenticate.
+    TLS->ev_login = TLS->timer_methods->alloc (TLS, tgl_export_all_auth_timeout_cb, NULL);
+    TLS->timer_methods->insert (TLS->ev_login, 0.1);
+    TLS->num_dc_unauthorized = 0;
+  }
+}
 
+static void tgl_export_all_auth_timeout_cb (struct tgl_state *TLS, void *arg) {
+  int i;
+  int all_signed = 1;
+  for (i = 0; i <= TLS->max_dc_num; i++) if (TLS->DC_list[i] && !tgl_signed_dc (TLS, TLS->DC_list[i])) {
+    all_signed = 0;
+    break;
+  }
+  if (all_signed) {
+    TLS->timer_methods->free (TLS->ev_login);
+    TLS->ev_login = NULL;
+    if (!(TLS->locks & TGL_LOCK_DIFF)) {
+      if (TLS->callback.logged_in) TLS->callback.logged_in (TLS);
+      tglm_send_all_unsent (TLS);
+      tgl_do_get_difference (TLS, 0, tgl_started_cb, 0);
+    }
+    return;
+  }
+  // If the working DC is signed, proceed immediately rather than waiting
+  // for all DCs. On slow devices, other DCs may be rate-limited by the server.
+  if (TLS->DC_working && tgl_signed_dc (TLS, TLS->DC_working) && !(TLS->locks & TGL_LOCK_DIFF)) {
+    vlogprintf (E_DEBUG, "Working DC signed, proceeding to logged_in\n");
+    TLS->timer_methods->free (TLS->ev_login);
+    TLS->ev_login = NULL;
+    if (TLS->callback.logged_in) TLS->callback.logged_in (TLS);
     tglm_send_all_unsent (TLS);
     tgl_do_get_difference (TLS, 0, tgl_started_cb, 0);
+    return;
+  }
+  TLS->num_dc_unauthorized++;
+  if (TLS->num_dc_unauthorized > 100) {
+    vlogprintf (E_WARNING, "export_all_auth timeout after %d attempts, proceeding with signed DCs\n",
+                 TLS->num_dc_unauthorized);
+    TLS->timer_methods->free (TLS->ev_login);
+    TLS->ev_login = NULL;
+    if (TLS->DC_working && tgl_signed_dc (TLS, TLS->DC_working) && !(TLS->locks & TGL_LOCK_DIFF)) {
+      if (TLS->callback.logged_in) TLS->callback.logged_in (TLS);
+      tglm_send_all_unsent (TLS);
+      tgl_do_get_difference (TLS, 0, tgl_started_cb, 0);
+    }
+  } else {
+    TLS->timer_methods->insert (TLS->ev_login, 0.1);
   }
 }
 
@@ -5205,7 +5291,7 @@ void tgl_bot_hash_cb (struct tgl_state *TLS, const char *code[], void *arg) {
 }
 
 void tgl_sign_in (struct tgl_state *TLS) {
-  if (!tgl_signed_dc (TLS, TLS->DC_working)) {
+  if (!TLS->DC_working || !tgl_signed_dc (TLS, TLS->DC_working)) {
     if (TLS->is_bot) {
       TLS->callback.get_values (TLS, tgl_bot_hash, "bot hash:", 1, tgl_bot_hash_cb, NULL);
     } else {
@@ -5218,25 +5304,78 @@ void tgl_sign_in (struct tgl_state *TLS) {
 
 static void check_authorized (struct tgl_state *TLS, void *arg) {
   int i;
-  int ok = 1;
+  int any_authorized = 0;
+  int first_authorized_dc = 0;
+  int working_dc_authorized = 0;
+
+  // Check which DCs are authorized
   for (i = 0; i <= TLS->max_dc_num; i++) {
     if (TLS->DC_list[i]) {
-      tgl_dc_authorize (TLS, TLS->DC_list[i]);
+      if (tgl_authorized_dc (TLS, TLS->DC_list[i])) {
+        any_authorized = 1;
+        if (!first_authorized_dc) first_authorized_dc = i;
+      }
     }
   }
+  if (TLS->DC_working && tgl_authorized_dc (TLS, TLS->DC_working)) {
+    working_dc_authorized = 1;
+  }
+
+  // On slow devices, the server rate-limits concurrent DH exchanges,
+  // and each DH mod_exp takes ~1.7s per DC (blocking the main thread).
+  // Strategy: only authorize the working DC. Remaining DCs are authorized
+  // lazily when the server requests a DC switch.
+  if (!working_dc_authorized && TLS->DC_working) {
+    if (!tgl_signed_dc (TLS, TLS->DC_working) && !tgl_authorized_dc (TLS, TLS->DC_working)) {
+      tgl_dc_authorize (TLS, TLS->DC_working);
+    }
+  }
+
+  // If the working DC is authorized, proceed immediately.
+  if (TLS->DC_working && tgl_authorized_dc (TLS, TLS->DC_working)) {
+    vlogprintf (E_DEBUG, "Working DC authorized, proceeding to sign_in\n");
+    TLS->timer_methods->free (TLS->ev_login);
+    TLS->ev_login = NULL;
+    tgl_sign_in (TLS);
+    return;
+  }
+
+  // If ANY DC is authorized but the preferred working DC isn't, switch to
+  // the first authorized DC and proceed. On slow devices with poor timer
+  // resolution, waiting for a specific DC can take tens of seconds.
+  if (any_authorized && first_authorized_dc) {
+    TLS->DC_working = TLS->DC_list[first_authorized_dc];
+    TLS->dc_working_num = first_authorized_dc;
+    vlogprintf (E_DEBUG, "Working DC not authorized yet, switching to first authorized DC #%d\n", first_authorized_dc);
+    TLS->timer_methods->free (TLS->ev_login);
+    TLS->ev_login = NULL;
+    tgl_sign_in (TLS);
+    return;
+  }
+
+  int all_authorized = 1;
   for (i = 0; i <= TLS->max_dc_num; i++) {
     if (TLS->DC_list[i] && !tgl_signed_dc (TLS, TLS->DC_list[i]) && !tgl_authorized_dc (TLS, TLS->DC_list[i])) {
-      ok = 0;
+      all_authorized = 0;
       break;
     }
   }
 
-  if (ok) {
+  if (all_authorized) {
     TLS->timer_methods->free (TLS->ev_login);
     TLS->ev_login = NULL;
     tgl_sign_in (TLS);
   } else {
-    TLS->timer_methods->insert (TLS->ev_login, 0.1);
+    TLS->num_dc_unauthorized++;
+    if (TLS->num_dc_unauthorized > 50 && any_authorized) {
+      vlogprintf (E_WARNING, "Not all DCs authorized after %d attempts, proceeding with available DCs\n",
+                   TLS->num_dc_unauthorized);
+      TLS->timer_methods->free (TLS->ev_login);
+      TLS->ev_login = NULL;
+      tgl_sign_in (TLS);
+    } else {
+      TLS->timer_methods->insert (TLS->ev_login, 0.1);
+    }
   }
 }
 
