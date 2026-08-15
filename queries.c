@@ -3357,7 +3357,19 @@ static void load_next_part (struct tgl_state *TLS, struct download *D, void *cal
   }
   out_long ((long long)D->offset);
   out_int (D->size ? (1 << 14) : (1 << 19));
-  tglq_send_query (TLS, TLS->DC_list[D->dc], packet_ptr - packet_buffer, packet_buffer, &download_methods, D, callback, callback_extra);
+  struct tgl_dc *DC = TLS->DC_list[D->dc];
+  if (!DC) {
+    vlogprintf (E_WARNING, "load_next_part: DC #%d not available, using DC_working #%d\n",
+                D->dc, TLS->dc_working_num);
+    DC = TLS->DC_working;
+  }
+  if (!DC) {
+    vlogprintf (E_ERROR, "load_next_part: no DC available for download\n");
+    if (callback) ((void(*)(struct tgl_state*,void*,int,const char*))callback)(TLS, callback_extra, 0, 0);
+    D->refcnt--;
+    return;
+  }
+  tglq_send_query (TLS, DC, packet_ptr - packet_buffer, packet_buffer, &download_methods, D, callback, callback_extra);
   //tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &download_methods, D);
 }
 
