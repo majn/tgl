@@ -3083,7 +3083,8 @@ void tgl_do_get_channel_info (struct tgl_state *TLS, tgl_peer_id_t id, int offli
 /* {{{ User info */
 
 static int user_info_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
-  struct tgl_user *U = tglf_fetch_alloc_user_full (TLS, D);
+  struct tl_ds_users_user_full *DS_UUF = D;
+  struct tgl_user *U = tglf_fetch_alloc_user_full (TLS, DS_UUF);
   if (q->callback) {
     ((void (*)(struct tgl_state *, void *, int, struct tgl_user *))q->callback) (TLS, q->callback_extra, 1, U);
   }
@@ -3093,7 +3094,7 @@ static int user_info_on_answer (struct tgl_state *TLS, struct query *q, void *D)
 static struct query_methods user_info_methods = {
   .on_answer = user_info_on_answer,
   .on_error = q_ptr_on_error,
-  .type = TYPE_TO_PARAM(user_full),
+  .type = TYPE_TO_PARAM(users_user_full),
   .name = "user info"
 };
 

@@ -362,10 +362,25 @@ struct tgl_user *tglf_fetch_alloc_user (struct tgl_state *TLS, struct tl_ds_user
   return U;
 }
 
-struct tgl_user *tglf_fetch_alloc_user_full (struct tgl_state *TLS, struct tl_ds_user_full *DS_UF) {
-  if (!DS_UF) { return NULL; }
+struct tgl_user *tglf_fetch_alloc_user_full (struct tgl_state *TLS, struct tl_ds_users_user_full *DS_UUF) {
+  if (!DS_UUF || !DS_UUF->full_user) { return NULL; }
+  struct tl_ds_user_full *DS_UF = DS_UUF->full_user;
+  long long id = DS_LVAL (DS_UF->id);
+  struct tl_ds_user *DS_U = NULL;
+  if (DS_UUF->users && DS_UUF->users->data) {
+    int n = DS_LVAL (DS_UUF->users->cnt);
+    int i;
+    for (i = 0; i < n; i++) {
+      struct tl_ds_user *Cand = DS_UUF->users->data[i];
+      if (Cand && DS_LVAL (Cand->id) == id) {
+        DS_U = Cand;
+        break;
+      }
+    }
+  }
+  if (!DS_U) { return NULL; }
 
-  struct tgl_user *U = tglf_fetch_alloc_user (TLS, NULL);
+  struct tgl_user *U = tglf_fetch_alloc_user (TLS, DS_U);
   if (!U) { return NULL; }
 
   int flags = U->flags;
