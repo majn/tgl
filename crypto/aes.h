@@ -39,4 +39,10 @@ void TGLC_aes_set_encrypt_key (const unsigned char *userKey, const int bits, TGL
 void TGLC_aes_set_decrypt_key (const unsigned char *userKey, const int bits, TGLC_aes_key *key);
 void TGLC_aes_ige_encrypt (const unsigned char *in, unsigned char *out, size_t length, const TGLC_aes_key *key, unsigned char *ivec, const int enc);
 
+typedef struct TGLC_aes_ctr_ctx TGLC_aes_ctr_ctx;
+
+TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned char iv[16]);
+void TGLC_aes_ctr_run (TGLC_aes_ctr_ctx *ctx, const unsigned char *in, unsigned char *out, size_t length);
+void TGLC_aes_ctr_free (TGLC_aes_ctr_ctx *ctx);
+
 #endif

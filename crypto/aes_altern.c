@@ -28,6 +28,8 @@
 #define GCRYPT_NO_DEPRECATED
 
 #include <assert.h>
+#include <stdlib.h>
+#include <string.h>
 #include <gcrypt.h>
 
 #include "aes.h"
@@ -155,6 +157,36 @@ void TGLC_aes_ige_encrypt (const unsigned char *in, unsigned char *out, size_t l
   assert (!gcry_error);
 
   gcry_cipher_close(cipher);
+}
+
+struct TGLC_aes_ctr_ctx {
+  gcry_cipher_hd_t hd;
+};
+
+TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned char iv[16]) {
+  TGLC_aes_ctr_ctx *ret = malloc (sizeof (*ret));
+  if (!ret) { return NULL; }
+  if (gcry_cipher_open (&ret->hd, GCRY_CIPHER_AES256, GCRY_CIPHER_MODE_CTR, 0) != 0) {
+    free (ret);
+    return NULL;
+  }
+  if (gcry_cipher_setkey (ret->hd, key, 32) != 0 ||
+      gcry_cipher_setiv (ret->hd, iv, 16) != 0) {
+    gcry_cipher_close (ret->hd);
+    free (ret);
+    return NULL;
+  }
+  return ret;
+}
+
+void TGLC_aes_ctr_run (TGLC_aes_ctr_ctx *ctx, const unsigned char *in, unsigned char *out, size_t length) {
+  assert (gcry_cipher_encrypt (ctx->hd, out, length, in, length) == 0);
+}
+
+void TGLC_aes_ctr_free (TGLC_aes_ctr_ctx *ctx) {
+  if (!ctx) { return; }
+  gcry_cipher_close (ctx->hd);
+  free (ctx);
 }
 
 #endif

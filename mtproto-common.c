@@ -486,8 +486,9 @@ int tgl_mtproto2_decrypt_message (const char auth_key[256], struct encrypted_mes
   const int UNENCSZ = offsetof (struct encrypted_message, server_salt);
   const int x = 8;
 
-  if (len < MINSZ || (len & 15) != (UNENCSZ & 15)) { return -1; }
-  int declen = len - UNENCSZ;
+  if (len < MINSZ) { return -1; }
+  int declen = (len - UNENCSZ) & ~15;
+  if (declen < MINSZ - UNENCSZ) { return -1; }
   TGLC_aes_key aes_key;
   unsigned char aes_iv[32];
   tgl_init_aes_auth_ex (auth_key, enc->msg_key, 0, &aes_key, aes_iv);
@@ -497,8 +498,8 @@ int tgl_mtproto2_decrypt_message (const char auth_key[256], struct encrypted_mes
   if (l != declen) { return -1; }
 
   int msg_len = enc->msg_len;
-  int pad_len = len - MINSZ - msg_len;
-  if ((msg_len & 3) || msg_len <= 0 || msg_len > len - MINSZ || pad_len < 12 || pad_len > 1024) { return -1; }
+  int pad_len = declen - (MINSZ - UNENCSZ) - msg_len;
+  if ((msg_len & 3) || msg_len <= 0 || msg_len > declen - (MINSZ - UNENCSZ) || pad_len < 12 || pad_len > 1024) { return -1; }
 
   unsigned char msg_key_large[32];
   TGLC_sha256_ctx *h = TGLC_sha256_ctx_new ();

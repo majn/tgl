@@ -22,7 +22,9 @@
 
 #ifndef TGL_AVOID_OPENSSL
 
+#include <stdlib.h>
 #include <openssl/aes.h>
+#include <openssl/evp.h>
 
 #include "aes.h"
 #include "meta.h"
@@ -43,6 +45,41 @@ void TGLC_aes_set_decrypt_key (const unsigned char *userKey, const int bits, TGL
 
 void TGLC_aes_ige_encrypt (const unsigned char *in, unsigned char *out, size_t length, const TGLC_aes_key *key, unsigned char *ivec, const int enc) {
   AES_ige_encrypt (in, out, length, unwrap_aes_key (key), ivec, enc);
+}
+
+struct TGLC_aes_ctr_ctx {
+  EVP_CIPHER_CTX *ctx;
+};
+
+TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned char iv[16]) {
+  TGLC_aes_ctr_ctx *ret = malloc (sizeof (*ret));
+  if (!ret) { return NULL; }
+  ret->ctx = EVP_CIPHER_CTX_new ();
+  if (!ret->ctx) { free (ret); return NULL; }
+  if (EVP_EncryptInit_ex (ret->ctx, EVP_aes_256_ctr (), NULL, key, iv) != 1) {
+    EVP_CIPHER_CTX_free (ret->ctx);
+    free (ret);
+    return NULL;
+  }
+  return ret;
+}
+
+void TGLC_aes_ctr_run (TGLC_aes_ctr_ctx *ctx, const unsigned char *in, unsigned char *out, size_t length) {
+  while (length) {
+    int chunk = length > (1 << 30) ? (1 << 30) : (int)length;
+    int out_len = 0;
+    assert (EVP_EncryptUpdate (ctx->ctx, out, &out_len, in, chunk) == 1);
+    assert (out_len == chunk);
+    in += chunk;
+    out += chunk;
+    length -= (size_t)chunk;
+  }
+}
+
+void TGLC_aes_ctr_free (TGLC_aes_ctr_ctx *ctx) {
+  if (!ctx) { return; }
+  EVP_CIPHER_CTX_free (ctx->ctx);
+  free (ctx);
 }
 
 #endif

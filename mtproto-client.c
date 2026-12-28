@@ -155,6 +155,16 @@ static int rpc_send_packet (struct tgl_state *TLS, struct connection *c) {
   unenc_msg_header.out_msg_id = generate_next_msg_id (TLS, DC, S);
   unenc_msg_header.msg_len = len;
 
+  if (TLS->net_methods->send_packet) {
+    unsigned char *buf = (unsigned char *)packet_buffer - 20;
+    memcpy (buf, &unenc_msg_header, 20);
+    int sent = TLS->net_methods->send_packet (c, buf, len + 20);
+    assert (sent == len + 20);
+    total_packets_sent ++;
+    total_data_sent += len + 20;
+    return 1;
+  }
+
   int total_len = len + 20;
   assert (total_len > 0 && !(total_len & 0xfc000003));
   total_len >>= 2;
@@ -176,6 +186,15 @@ static int rpc_send_packet (struct tgl_state *TLS, struct connection *c) {
 
 static int rpc_send_message (struct tgl_state *TLS, struct connection *c, void *data, int len) {
   assert (len > 0 && !(len & 0xfc000003));
+
+  if (TLS->net_methods->send_packet) {
+    TLS->net_methods->incr_out_packet_num (c);
+    int sent = TLS->net_methods->send_packet (c, data, len);
+    assert (sent == len);
+    total_packets_sent ++;
+    total_data_sent += len;
+    return 1;
+  }
 
   int total_len = len >> 2;
   if (total_len < 0x7f) {
@@ -208,10 +227,11 @@ static int check_unauthorized_header (struct tgl_state *TLS) {
   }
   fetch_long (); // msg_id
   int len = fetch_int ();
-  if (len != 4 * (in_end - in_ptr)) {
+  if (len < 0 || (len & 3) || len > 4 * (in_end - in_ptr)) {
     vlogprintf (E_ERROR, "ERROR: length mismatch\n");
     return -1;
   }
+  in_end = in_ptr + len / 4;
   return 0;
 }
 
@@ -359,7 +379,6 @@ static void send_dh_params (struct tgl_state *TLS, struct connection *c, TGLC_bn
 /* {{{ RECV RESPQ */
 // resPQ#05162463 nonce:int128 server_nonce:int128 pq:string server_public_key_fingerprints:Vector long = ResPQ
 static int process_respq_answer (struct tgl_state *TLS, struct connection *c, char *packet, int len, int temp_key) {
-  assert (!(len & 3));
   in_ptr = (int *)packet;
   in_end = in_ptr + (len / 4);
   if (check_unauthorized_header (TLS) < 0) {
@@ -424,7 +443,6 @@ static int process_respq_answer (struct tgl_state *TLS, struct connection *c, ch
 // server_DH_params_ok#d0e8075c nonce:int128 server_nonce:int128 encrypted_answer:string = Server_DH_Params;
 // server_DH_inner_data#b5890dba nonce:int128 server_nonce:int128 g:int dh_prime:string g_a:string server_time:int = Server_DH_inner_data;
 static int process_dh_answer (struct tgl_state *TLS, struct connection *c, char *packet, int len, int temp_key) {
-  assert (!(len & 3));
   in_ptr = (int *)packet;
   in_end = in_ptr + (len / 4);
   if (check_unauthorized_header (TLS) < 0) {
@@ -556,7 +574,6 @@ static void bind_temp_auth_key (struct tgl_state *TLS, struct connection *c);
 static int process_auth_complete (struct tgl_state *TLS, struct connection *c, char *packet, int len, int temp_key) {
   struct tgl_dc *DC = TLS->net_methods->get_dc (c);
 
-  assert (!(len & 3));
   in_ptr = (int *)packet;
   in_end = in_ptr + (len / 4);
   if (check_unauthorized_header (TLS) < 0) {
@@ -1040,14 +1057,12 @@ static void fail_session (struct tgl_state *TLS, struct tgl_session *S) {
 
 static int process_rpc_message (struct tgl_state *TLS, struct connection *c, struct encrypted_message *enc, int len) {
   const int MINSZ = offsetof (struct encrypted_message, message);
-  const int UNENCSZ = offsetof (struct encrypted_message, server_salt);
   vlogprintf (E_DEBUG, "process_rpc_message(), len=%d\n", len);
-  if (len < MINSZ || (len & 15) != (UNENCSZ & 15)) {
+  if (len < MINSZ) {
     vlogprintf (E_WARNING, "Incorrect packet from server. Closing connection\n");
     fail_connection (TLS, c);
     return -1;
   }
-  assert (len >= MINSZ && (len & 15) == (UNENCSZ & 15));
   struct tgl_dc *DC = TLS->net_methods->get_dc (c);
   if (enc->auth_key_id != DC->temp_auth_key_id && enc->auth_key_id != DC->auth_key_id) {
     vlogprintf (E_WARNING, "received msg from dc %d with auth_key_id %" INT64_PRINTF_MODIFIER "d (perm_auth_key_id %" INT64_PRINTF_MODIFIER "d temp_auth_key_id %" INT64_PRINTF_MODIFIER "d). Dropping\n",

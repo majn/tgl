@@ -147,6 +147,10 @@ void tgl_set_ev_base (struct tgl_state *TLS, void *ev_base) {
   TLS->ev_base = ev_base;
 }
 
+void tgl_set_transport (struct tgl_state *TLS, enum tgl_transport_type transport) {
+  TLS->transport = (int)transport;
+}
+
 void tgl_set_app_version (struct tgl_state *TLS, const char *app_version) {
   if (TLS->app_version) {
     tfree_str (TLS->app_version);

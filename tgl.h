@@ -133,6 +133,7 @@ struct tgl_net_methods {
   struct tgl_session *(*get_session) (struct connection *c);
 
   struct connection *(*create_connection) (struct tgl_state *TLS, const char *host, int port, struct tgl_session *session, struct tgl_dc *dc, struct mtproto_methods *methods);
+  int (*send_packet) (struct connection *c, const void *data, int len);
 };
 
 struct mtproto_methods {
@@ -161,6 +162,17 @@ struct tgl_timer_methods {
 #define TGL_LOCK_PASSWORD 2
 
 #define TGL_MAX_RSA_KEYS_NUM 10
+
+enum tgl_transport_type {
+  TGL_TRANSPORT_ABRIDGED = 0,
+  TGL_TRANSPORT_INTERMEDIATE,
+  TGL_TRANSPORT_PADDED_INTERMEDIATE,
+  TGL_TRANSPORT_FULL,
+  TGL_TRANSPORT_OBFUSCATED_ABRIDGED,
+  TGL_TRANSPORT_OBFUSCATED_INTERMEDIATE,
+  TGL_TRANSPORT_OBFUSCATED_PADDED_INTERMEDIATE
+};
+
 // Do not modify this structure, unless you know what you do
 
 #pragma pack(push,4)
@@ -266,6 +278,7 @@ struct tgl_state {
 
   int last_temp_id;
   long long last_msg_id;
+  int transport;
 };
 #pragma pack(pop)
 //extern struct tgl_state tgl_state;
@@ -315,6 +328,7 @@ void tgl_set_callback (struct tgl_state *TLS, struct tgl_update_callback *cb);
 void tgl_set_rsa_key (struct tgl_state *TLS, const char *key);
 void tgl_set_rsa_key_direct (struct tgl_state *TLS, unsigned long e, int n_bytes, const unsigned char *n);
 void tgl_set_app_version (struct tgl_state *TLS, const char *app_version);
+void tgl_set_transport (struct tgl_state *TLS, enum tgl_transport_type transport);
 
 static inline int tgl_get_peer_type (tgl_peer_id_t id) {
   return id.peer_type;
