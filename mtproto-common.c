@@ -418,3 +418,51 @@ int tgl_pad_aes_decrypt (char *from, int from_len, char *to, int size) {
   TGLC_aes_ige_encrypt ((unsigned char *) from, (unsigned char *) to, from_len, &aes_key, aes_iv, 0);
   return from_len;
 }
+
+/* Per-connection AES unauth init + encrypt/decrypt - avoids data race on
+   static aes_key/aes_iv when multiple DCs process DH exchanges simultaneously.
+   The caller provides its own key/IV buffers. */
+void tgl_init_aes_unauth_ex (const char server_nonce[16], const char hidden_client_nonce[32], int encrypt,
+                              void *_key, unsigned char iv[32]) {
+  TGLC_aes_key *key = _key;
+  unsigned char buf[64], hash[20], kr[32];
+  memcpy (buf, hidden_client_nonce, 32);
+  memcpy (buf + 32, server_nonce, 16);
+  TGLC_sha1 (buf, 48, kr);
+  memcpy (buf + 32, hidden_client_nonce, 32);
+  TGLC_sha1 (buf, 64, iv + 8);
+  memcpy (buf, server_nonce, 16);
+  memcpy (buf + 16, hidden_client_nonce, 32);
+  TGLC_sha1 (buf, 48, hash);
+  memcpy (kr + 20, hash, 12);
+  memcpy (iv, hash + 12, 8);
+  memcpy (iv + 28, hidden_client_nonce, 4);
+  if (encrypt) {
+    TGLC_aes_set_encrypt_key (kr, 32*8, key);
+  } else {
+    TGLC_aes_set_decrypt_key (kr, 32*8, key);
+  }
+  memset (kr, 0, sizeof (kr));
+}
+
+int tgl_pad_aes_encrypt_ex (void *_key, unsigned char iv[32],
+                             char *from, int from_len, char *to, int size) {
+  TGLC_aes_key *key = _key;
+  int padded_size = (from_len + 15) & -16;
+  assert (from_len > 0 && padded_size <= size);
+  if (from_len < padded_size) {
+    assert (TGLC_rand_pseudo_bytes ((unsigned char *) from + from_len, padded_size - from_len) >= 0);
+  }
+  TGLC_aes_ige_encrypt ((unsigned char *) from, (unsigned char *) to, padded_size, key, iv, 1);
+  return padded_size;
+}
+
+int tgl_pad_aes_decrypt_ex (void *_key, unsigned char iv[32],
+                             char *from, int from_len, char *to, int size) {
+  TGLC_aes_key *key = _key;
+  if (from_len <= 0 || from_len > size || (from_len & 15)) {
+    return -1;
+  }
+  TGLC_aes_ige_encrypt ((unsigned char *) from, (unsigned char *) to, from_len, key, iv, 0);
+  return from_len;
+}
