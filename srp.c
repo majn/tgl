@@ -45,18 +45,26 @@ static void srp_hash_salted (const void *data, size_t data_len,
   TGLC_sha256_ctx_free (h);
 }
 
-static void srp_password_hash (const char *password,
-                               const unsigned char *salt1, size_t salt1_len,
-                               const unsigned char *salt2, size_t salt2_len,
-                               unsigned char out[32]) {
+void tgl_srp_password_hash (const char *password, int password_len,
+                            const unsigned char *salt1, int salt1_len,
+                            const unsigned char *salt2, int salt2_len,
+                            unsigned char out[32]) {
   unsigned char buf[32];
   unsigned char dk[64];
-  srp_hash_salted (password, strlen (password), salt1, salt1_len, buf);
+  if (password_len < 0) { password_len = 0; }
+  srp_hash_salted (password, password_len, salt1, salt1_len, buf);
   srp_hash_salted (buf, sizeof (buf), salt2, salt2_len, buf);
   TGLC_pbkdf2_hmac_sha512 (buf, sizeof (buf), salt1, salt1_len, 100000, dk, sizeof (dk));
   srp_hash_salted (dk, sizeof (dk), salt2, salt2_len, out);
   memset (buf, 0, sizeof (buf));
   memset (dk, 0, sizeof (dk));
+}
+
+static void srp_password_hash (const char *password,
+                               const unsigned char *salt1, size_t salt1_len,
+                               const unsigned char *salt2, size_t salt2_len,
+                               unsigned char out[32]) {
+  tgl_srp_password_hash (password, (int)strlen (password), salt1, (int)salt1_len, salt2, (int)salt2_len, out);
 }
 
 static int srp_bn_to_bytes (TGLC_bn *bn, unsigned char out[256]) {

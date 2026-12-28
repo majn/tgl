@@ -1402,10 +1402,11 @@ void tglmp_dc_create_session (struct tgl_state *TLS, struct tgl_dc *DC) {
 }
 
 void tgl_do_send_ping (struct tgl_state *TLS, struct connection *c) {
-  int x[3];
-  x[0] = CODE_ping;
-  *(long long *)(x + 1) = rand () * (1ll << 32) + rand ();
-  tglmp_encrypt_send_message (TLS, c, x, 3, 0);
+  int x[4];
+  x[0] = CODE_ping_delay_disconnect;
+  *(long long *)(x + 1) = ((long long)rand () << 32) | (unsigned)rand ();
+  x[3] = 30;
+  tglmp_encrypt_send_message (TLS, c, x, 4, 0);
 }
 
 void tgl_dc_iterator (struct tgl_state *TLS, void (*iterator)(struct tgl_dc *DC)) {

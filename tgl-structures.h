@@ -34,6 +34,7 @@ void tgls_free_photo (struct tgl_state *TLS, struct tgl_photo *P);
 void tgls_free_message (struct tgl_state *TLS, struct tgl_message *M);
 void tgls_free_bot_info (struct tgl_state *TLS, struct tgl_bot_info *B);
 void tgls_clear_message (struct tgl_state *TLS, struct tgl_message *M);
+void tgls_free_message_media (struct tgl_state *TLS, struct tgl_message_media *M);
 
 struct tgl_message *tglm_message_alloc (struct tgl_state *TLS, tgl_message_id_t *id);
 void tglm_message_insert_tree (struct tgl_state *TLS, struct tgl_message *M);

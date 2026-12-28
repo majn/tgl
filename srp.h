@@ -37,4 +37,9 @@ int tgl_srp_compute_proof (struct tgl_state *TLS, const struct tgl_srp_params *p
                            const char *password,
                            unsigned char A[256], unsigned char M1[32]);
 
+void tgl_srp_password_hash (const char *password, int password_len,
+                            const unsigned char *salt1, int salt1_len,
+                            const unsigned char *salt2, int salt2_len,
+                            unsigned char out[32]);
+
 #endif

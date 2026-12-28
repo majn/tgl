@@ -517,6 +517,8 @@ struct tgl_document {
   struct tgl_photo_size thumb;
   char *caption;
   char *mime_type;
+  char *file_reference;
+  int file_reference_len;
 
   int w;
   int h;

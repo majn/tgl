@@ -186,6 +186,16 @@ void tglu_work_update (struct tgl_state *TLS, int check_only, struct tl_ds_updat
       }
     }
     break;
+  case CODE_update_edit_message:
+  case CODE_update_edit_channel_message:
+    {
+      int new_msg = 0;
+      struct tgl_message *M = tglf_fetch_alloc_message (TLS, DS_U->message, &new_msg);
+      if (M) {
+        bl_do_msg_update (TLS, &M->permanent_id);
+      }
+    }
+    break;
   case CODE_update_new_encrypted_message:
     {
       /* encrypted message handler skipped */
@@ -204,7 +214,7 @@ void tglu_work_update (struct tgl_state *TLS, int check_only, struct tl_ds_updat
   case CODE_update_chat_user_typing:
     {
       tgl_peer_id_t chat_id = TGL_MK_CHAT (DS_LVAL (DS_U->chat_id));
-      tgl_peer_id_t id = TGL_MK_USER (DS_LVAL (DS_U->user_id));
+      tgl_peer_id_t id = DS_U->from_id ? tglf_fetch_peer_id (TLS, DS_U->from_id) : TGL_MK_USER (0);
       tgl_peer_t *C = tgl_peer_get (TLS, chat_id);
       tgl_peer_t *U = tgl_peer_get (TLS, id);
       enum tgl_typing_status status = tglf_fetch_typing (DS_U->action);
@@ -294,11 +304,102 @@ void tglu_work_update (struct tgl_state *TLS, int check_only, struct tl_ds_updat
     }
     break;
   case CODE_update_read_history_inbox:
+    {
+      if (!DS_U->peer) { break; }
+      tgl_peer_id_t id = tglf_fetch_peer_id (TLS, (struct tl_ds_peer *)DS_U->peer);
+      tgl_peer_t *P = tgl_peer_get (TLS, id);
+      if (P && (P->flags & TGLPF_CREATED)) {
+        int max_id = DS_LVAL (DS_U->max_id);
+        int ptype = tgl_get_peer_type (P->id);
+        if (ptype == TGL_PEER_USER) {
+          bl_do_user (TLS, tgl_get_peer_id (P->id), NULL, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, NULL, &max_id, NULL, NULL, TGL_FLAGS_UNCHANGED);
+        } else if (ptype == TGL_PEER_CHAT) {
+          bl_do_chat (TLS, tgl_get_peer_id (P->id), NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &max_id, NULL, TGL_FLAGS_UNCHANGED);
+        } else if (ptype == TGL_PEER_CHANNEL) {
+          bl_do_channel (TLS, tgl_get_peer_id (P->id), NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, &max_id, TGL_FLAGS_UNCHANGED);
+        }
+      }
+    }
+    break;
   case CODE_update_read_history_outbox:
-  case CODE_update_delete_messages:
-  case CODE_update_delete_channel_messages:
+    {
+      if (!DS_U->peer) { break; }
+      tgl_peer_id_t id = tglf_fetch_peer_id (TLS, (struct tl_ds_peer *)DS_U->peer);
+      tgl_peer_t *P = tgl_peer_get (TLS, id);
+      if (P && (P->flags & TGLPF_CREATED)) {
+        int max_id = DS_LVAL (DS_U->max_id);
+        int ptype = tgl_get_peer_type (P->id);
+        if (ptype == TGL_PEER_USER) {
+          bl_do_user (TLS, tgl_get_peer_id (P->id), NULL, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, NULL, NULL, &max_id, NULL, TGL_FLAGS_UNCHANGED);
+        } else if (ptype == TGL_PEER_CHAT) {
+          bl_do_chat (TLS, tgl_get_peer_id (P->id), NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &max_id, TGL_FLAGS_UNCHANGED);
+        } else if (ptype == TGL_PEER_CHANNEL) {
+          tgls_messages_mark_read (TLS, P->last, TGLMF_OUT, max_id);
+        }
+      }
+    }
+    break;
   case CODE_update_read_channel_inbox:
+    {
+      long long channel_id = DS_LVAL (DS_U->channel_id);
+      tgl_peer_t *P = tgl_peer_get (TLS, TGL_MK_CHANNEL (channel_id));
+      if (P && (P->flags & TGLPF_CREATED)) {
+        int max_id = DS_LVAL (DS_U->max_id);
+        bl_do_channel (TLS, channel_id, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, &max_id, TGL_FLAGS_UNCHANGED);
+      }
+    }
+    break;
   case CODE_update_read_channel_outbox:
+    {
+      long long channel_id = DS_LVAL (DS_U->channel_id);
+      tgl_peer_t *P = tgl_peer_get (TLS, TGL_MK_CHANNEL (channel_id));
+      if (P && (P->flags & TGLPF_CREATED)) {
+        tgls_messages_mark_read (TLS, P->last, TGLMF_OUT, DS_LVAL (DS_U->max_id));
+      }
+    }
+    break;
+  case CODE_update_delete_messages:
+    {
+      if (DS_U->messages && DS_U->messages->cnt) {
+        int n = DS_LVAL (DS_U->messages->cnt);
+        int i, j;
+        for (i = 0; i < n; i++) {
+          int msg_id = DS_LVAL (DS_U->messages->data[i]);
+          for (j = 0; j < TLS->peer_num; j++) {
+            tgl_peer_t *P = TLS->Peers[j];
+            if (!P || (P->flags & TGLPF_DELETED)) { continue; }
+            int ptype = tgl_get_peer_type (P->id);
+            if (ptype == TGL_PEER_CHANNEL || ptype == TGL_PEER_ENCR_CHAT) { continue; }
+            tgl_message_id_t mid = tgl_peer_id_to_msg_id (P->id, msg_id);
+            struct tgl_message *M = tgl_message_get (TLS, &mid);
+            if (M) {
+              bl_do_message_delete (TLS, &M->permanent_id);
+            }
+          }
+        }
+      }
+    }
+    break;
+  case CODE_update_delete_channel_messages:
+    {
+      long long channel_id = DS_LVAL (DS_U->channel_id);
+      if (DS_U->messages && DS_U->messages->cnt) {
+        int n = DS_LVAL (DS_U->messages->cnt);
+        int i;
+        for (i = 0; i < n; i++) {
+          tgl_message_id_t mid;
+          memset (&mid, 0, sizeof (mid));
+          mid.peer_type = TGL_PEER_CHANNEL;
+          mid.peer_id = channel_id;
+          mid.id = DS_LVAL (DS_U->messages->data[i]);
+          struct tgl_message *M = tgl_message_get (TLS, &mid);
+          if (M) {
+            bl_do_message_delete (TLS, &M->permanent_id);
+          }
+        }
+      }
+    }
+    break;
   case CODE_update_read_messages_contents:
   case CODE_update_notify_settings:
   case CODE_update_privacy:
@@ -440,13 +541,22 @@ void tglu_work_update_short (struct tgl_state *TLS, int check_only, struct tl_ds
 }
 
 void tglu_work_update_short_sent_message (struct tgl_state *TLS, int check_only, struct tl_ds_updates *DS_U, void *extra) {
-  /* Sent message status update - not critical for receiving messages */
   if (DS_U->pts && DS_U->pts_count) {
     if (!check_only && tgl_check_pts_diff (TLS, DS_LVAL (DS_U->pts), DS_LVAL (DS_U->pts_count)) <= 0) {
       return;
     }
   }
   if (check_only) { return; }
+  struct tgl_message *M = extra;
+  if (M && (M->flags & TGLMF_PENDING) && DS_U->id) {
+    tgl_message_id_t new_id = M->permanent_id;
+    new_id.id = DS_LVAL (DS_U->id);
+    bl_do_set_msg_id (TLS, &M->permanent_id, &new_id);
+    M = tgl_message_get (TLS, &new_id);
+    if (M) {
+      bl_do_msg_update (TLS, &M->permanent_id);
+    }
+  }
   if (DS_U->pts) {
     bl_do_set_pts (TLS, DS_LVAL (DS_U->pts));
   }

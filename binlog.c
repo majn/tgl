@@ -339,12 +339,18 @@ void bl_do_edit_message (struct tgl_state *TLS, tgl_message_id_t *id, tgl_peer_i
   } 
 
   if (message) {
+    if (M->message) {
+      tfree (M->message, M->message_len + 1);
+    }
     M->message_len = message_len;
     M->message = tstrndup (message, message_len);
     assert (!(M->flags & TGLMF_SERVICE));
   }
 
   if (media) {
+    if (!(M->flags & TGLMF_SERVICE)) {
+      tgls_free_message_media (TLS, &M->media);
+    }
     tglf_fetch_message_media (TLS, &M->media, media);
     assert (!(M->flags & TGLMF_SERVICE));
   }

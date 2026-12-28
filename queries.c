@@ -944,15 +944,14 @@ static struct query_methods phone_call_methods  = {
 };
 
 void tgl_do_phone_call (struct tgl_state *TLS, const char *phone, int phone_len, const char *hash, int hash_len, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
-  vlogprintf (E_DEBUG, "calling user\n");
-
-  clear_packet ();
-  tgl_do_insert_header (TLS);
-      out_int (CODE_help_get_config);
-  out_cstring (phone, phone_len);
-  out_cstring (hash, hash_len);
-
-  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &phone_call_methods, NULL, callback, callback_extra);
+  (void)phone;
+  (void)phone_len;
+  (void)hash;
+  (void)hash_len;
+  tgl_set_query_error (TLS, ENOTSUP, "phone call verification is not supported");
+  if (callback) {
+    callback (TLS, callback_extra, 0);
+  }
 }
 /* }}} */
 
@@ -1115,9 +1114,10 @@ void tgl_do_send_msg (struct tgl_state *TLS, struct tgl_message *M, void (*callb
   clear_packet ();
   out_int (CODE_messages_send_message);
 
+  int send_as_channel = tgl_get_peer_type (M->from_id) == TGL_PEER_CHANNEL;
   unsigned f = ((M->flags & TGLMF_DISABLE_PREVIEW) ? 2 : 0) | (M->reply_id ? 1 : 0) | (M->reply_markup ? 4 : 0) | (M->entities_num > 0 ? 8 : 0);
-  if (tgl_get_peer_type (M->from_id) == TGL_PEER_CHANNEL) {
-    f |= 16;
+  if (send_as_channel) {
+    f |= (1 << 13);
   }
   out_int (f);
   out_peer_id (TLS, M->to_id);
@@ -1144,6 +1144,7 @@ void tgl_do_send_msg (struct tgl_state *TLS, struct tgl_message *M, void (*callb
         int j;
         for (j = 0; j < M->reply_markup->row_start[i + 1] - M->reply_markup->row_start[i]; j++) {
           out_int (CODE_keyboard_button);
+          out_int (0);
           out_string (M->reply_markup->buttons[j + M->reply_markup->row_start[i]]);
         }
       }
@@ -1185,6 +1186,10 @@ void tgl_do_send_msg (struct tgl_state *TLS, struct tgl_message *M, void (*callb
         assert (0);
       }
     }
+  }
+
+  if (send_as_channel) {
+    out_peer_id (TLS, M->from_id);
   }
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &msg_send_methods, x, callback, callback_extra);
@@ -1642,8 +1647,8 @@ static void _tgl_do_get_history (struct tgl_state *TLS, struct get_history_extra
   out_peer_id (TLS, E->id);
   // Schema: peer:InputPeer offset_id:int offset_date:int add_offset:int limit:int max_id:int min_id:int hash:long
   out_int (E->offset_id);  // offset_id
-  out_int (E->offset);     // offset_date (offset is used as offset_date)
-  out_int (0);             // add_offset
+  out_int (0);             // offset_date
+  out_int (E->offset);     // add_offset
   out_int (E->limit);      // limit
   out_int (0);             // max_id
   out_int (E->min_id);     // min_id
@@ -1703,14 +1708,14 @@ static int get_dialogs_on_answer (struct tgl_state *TLS, struct query *q, void *
 
   struct get_dialogs_extra *E = q->extra;
 
-  int dl_size = DS_LVAL (DS_MD->dialogs->cnt);
+  int dl_size = DS_MD->dialogs ? DS_LVAL (DS_MD->dialogs->cnt) : 0;
 
   int i;
-  for (i = 0; i < DS_LVAL (DS_MD->chats->cnt); i++) {
+  for (i = 0; DS_MD->chats && i < DS_LVAL (DS_MD->chats->cnt); i++) {
     tglf_fetch_alloc_chat (TLS, DS_MD->chats->data[i]);
   }
 
-  for (i = 0; i < DS_LVAL (DS_MD->users->cnt); i++) {
+  for (i = 0; DS_MD->users && i < DS_LVAL (DS_MD->users->cnt); i++) {
     tglf_fetch_alloc_user (TLS, DS_MD->users->data[i]);
   }
 
@@ -1742,7 +1747,7 @@ static int get_dialogs_on_answer (struct tgl_state *TLS, struct query *q, void *
   for (i = 0; i < dl_size; i++) {
     struct tl_ds_dialog *DS_D = DS_MD->dialogs->data[i];
     tgl_peer_t *P = tgl_peer_get (TLS, tglf_fetch_peer_id (TLS, DS_D->peer));
-    assert (P);
+    if (!P) { continue; }
     E->PL[E->list_offset + i] = P->id;
     E->LMD[E->list_offset + i] = tgl_peer_id_to_msg_id (E->PL[E->list_offset + i], DS_LVAL (DS_D->top_message));
     E->LM[E->list_offset + i] = &E->LMD[E->list_offset + i];
@@ -1751,16 +1756,16 @@ static int get_dialogs_on_answer (struct tgl_state *TLS, struct query *q, void *
   }
   E->list_offset += dl_size;
 
-  for (i = 0; i < DS_LVAL (DS_MD->messages->cnt); i++) {
+  for (i = 0; DS_MD->messages && i < DS_LVAL (DS_MD->messages->cnt); i++) {
     tglf_fetch_alloc_message (TLS, DS_MD->messages->data[i], NULL);
   }
 
   vlogprintf (E_DEBUG, "dl_size = %d, total = %d\n", dl_size, E->list_offset);
   if (dl_size && E->list_offset < E->limit && DS_MD->magic == CODE_messages_dialogs_slice && E->list_offset < DS_LVAL (DS_MD->count)) {
-    E->offset += dl_size;
     if (E->list_offset > 0) {
       E->offset_peer = E->PL[E->list_offset - 1];
-    
+      E->offset = E->LMD[E->list_offset - 1].id;
+
       int p = E->list_offset - 1;
       while (p >= 0) {
         struct tgl_message *M = tgl_message_get (TLS, E->LM[p]);
@@ -1929,15 +1934,43 @@ static struct query_methods set_photo_methods = {
   .name = "set photo"
 };
 
+static void out_input_file (struct send_file *f, const char *name) {
+  if (f->size < (16 << 20)) {
+    out_int (CODE_input_file);
+    out_long (f->id);
+    out_int (f->part_num);
+    out_string (name);
+    out_string ("");
+  } else {
+    out_int (CODE_input_file_big);
+    out_long (f->id);
+    out_int (f->part_num);
+    out_string (name);
+  }
+}
+
+static const char *base_name (const char *path) {
+  const char *s = path + strlen (path);
+  while (s > path && s[-1] != '/') { s --; }
+  return s;
+}
+
 static void send_avatar_end (struct tgl_state *TLS, struct send_file *f, void *callback, void *callback_extra) {
+  const char *name = base_name (f->file_name);
   switch (tgl_get_peer_type (f->avatar)) {
   case TGL_PEER_CHAT:
     out_int (CODE_messages_edit_chat_photo);
     out_long (f->avatar.peer_id);
     out_int (CODE_input_chat_uploaded_photo);
+    out_int (1); /* file present */
+    out_input_file (f, name);
+    tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, NULL, callback, callback_extra);
     break;
   case TGL_PEER_USER:
     out_int (CODE_photos_upload_profile_photo);
+    out_int (1); /* file present */
+    out_input_file (f, name);
+    tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &set_photo_methods, 0, callback, callback_extra);
     break;
   case TGL_PEER_CHANNEL:
     out_int (CODE_channels_edit_photo);
@@ -1945,73 +1978,49 @@ static void send_avatar_end (struct tgl_state *TLS, struct send_file *f, void *c
     out_long (f->avatar.peer_id);
     out_long (f->avatar.access_hash);
     out_int (CODE_input_chat_uploaded_photo);
+    out_int (1); /* file present */
+    out_input_file (f, name);
+    tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, NULL, callback, callback_extra);
     break;
   default:
     assert (0);
   }
-
-  if (f->size < (16 << 20)) {
-    out_int (CODE_input_file);
-  } else {
-    out_int (CODE_input_file_big);
-  }
-  out_long (f->id);
-  out_int (f->part_num);
-
-  char *s = f->file_name + strlen (f->file_name);
-  while (s >= f->file_name && *s != '/') { s --;}
-  out_string (s + 1);
-  if (f->size < (16 << 20)) {
-    out_string ("");
-  }
-
-  if (f->avatar.peer_type != TGL_PEER_USER) {
-      out_int (CODE_input_photo);
-    tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, NULL, callback, callback_extra);
-  } else {
-    out_string ("profile photo");
-    out_int (CODE_input_geo_point_empty);
-      out_int (CODE_input_photo);
-    tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &set_photo_methods, 0, callback, callback_extra);
-  }
+  tfree_str (f->file_name);
+  tfree_str (f->caption);
+  tfree (f, sizeof (*f));
 }
 
 
 static void send_file_unencrypted_end (struct tgl_state *TLS, struct send_file *f, void *callback, void *callback_extra) {
+  const char *name = base_name (f->file_name);
+  int send_as = f->channel != 0;
   out_int (CODE_messages_send_media);
-  out_int ((f->reply ? 1 : 0) | f->channel);
+  out_int ((f->reply ? 1 : 0) | (send_as ? (1 << 13) : 0));
   out_peer_id (TLS, f->to_id);
   if (f->reply) {
+    out_int (CODE_input_reply_to_message);
+    out_int (0);
     out_int (f->reply);
   }
-  if (f->flags & TGL_SEND_MSG_FLAG_DOCUMENT_PHOTO) {
+
+  int is_photo = (f->flags & TGL_SEND_MSG_FLAG_DOCUMENT_PHOTO) != 0;
+  int has_thumb = !is_photo && f->thumb_id > 0;
+  if (is_photo) {
     out_int (CODE_input_media_uploaded_photo);
+    out_int (0);
+    out_input_file (f, name);
   } else {
-    if (f->thumb_id > 0) {
-      out_int (CODE_input_media_uploaded_document);
-    } else {
-      out_int (CODE_input_media_uploaded_document);
+    out_int (CODE_input_media_uploaded_document);
+    out_int (has_thumb ? (1 << 2) : 0);
+    out_input_file (f, name);
+    if (has_thumb) {
+      out_int (CODE_input_file);
+      out_long (f->thumb_id);
+      out_int (1);
+      out_string ("thumb.jpg");
+      out_string ("");
     }
-  }
-
-  if (f->size < (16 << 20)) {
-    out_int (CODE_input_file);
-  } else {
-    out_int (CODE_input_file_big);
-  }
-
-  out_long (f->id);
-  out_int (f->part_num);
-  char *s = f->file_name + strlen (f->file_name);
-  while (s >= f->file_name && *s != '/') { s --;}
-  out_string (s + 1);
-  if (f->size < (16 << 20)) {
-    out_string ("");
-  }
-
-  if (!(f->flags & TGL_SEND_MSG_FLAG_DOCUMENT_PHOTO)) {
     out_string (tg_mime_by_filename (f->file_name));
-
     out_int (CODE_vector);
     if (f->flags & TGLDF_IMAGE) {
       if (f->flags & TGLDF_ANIMATED) {
@@ -2029,45 +2038,40 @@ static void send_file_unencrypted_end (struct tgl_state *TLS, struct send_file *
     } else if (f->flags & TGLDF_AUDIO) {
       out_int (2);
       out_int (CODE_document_attribute_audio);
+      out_int (0);
       out_int (f->duration);
-      out_string ("");
-      out_string ("");
       out_int (CODE_document_attribute_filename);
-      out_string (s + 1);
+      out_string (name);
     } else if (f->flags & TGLDF_VIDEO) {
       out_int (2);
       out_int (CODE_document_attribute_video);
-      out_int (f->duration);
+      out_int (0);
+      out_double (f->duration);
       out_int (f->w);
       out_int (f->h);
       out_int (CODE_document_attribute_filename);
-      out_string (s + 1);
+      out_string (name);
     } else if (f->flags & TGLDF_STICKER) {
       out_int (1);
       out_int (CODE_document_attribute_sticker);
+      out_int (0);
+      out_string ("");
+      out_int (CODE_input_sticker_set_empty);
     } else {
       out_int (1);
       out_int (CODE_document_attribute_filename);
-      out_string (s + 1);
+      out_string (name);
     }
-
-    if (f->thumb_id > 0) {
-      out_int (CODE_input_file);
-      out_long (f->thumb_id);
-      out_int (1);
-      out_string ("thumb.jpg");
-      out_string ("");
-    }
-    
-    out_string (f->caption ? f->caption : "");
-  } else {
-    out_string (f->caption ? f->caption : "");
   }
 
+  out_string (f->caption ? f->caption : "");
 
   struct messages_send_extra *E = talloc0 (sizeof (*E));
   E->id = tgl_peer_id_to_random_msg_id (f->to_id);
   out_long (E->id.id);
+  if (send_as) {
+    out_peer_id (TLS, f->to_id);
+  }
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, E, callback, callback_extra);
   tfree_str (f->file_name);
@@ -2199,7 +2203,7 @@ static void _tgl_do_send_photo (struct tgl_state *TLS, tgl_peer_id_t to_id, cons
   f->flags = flags;
   f->channel = 0;
   if (flags & TGLMF_POST_AS_CHANNEL) {
-    f->channel = 16;
+    f->channel = 1;
   }
 
   if (f->part_size > (512 << 10)) {
@@ -2323,8 +2327,13 @@ static struct query_methods set_profile_name_methods = {
 void tgl_do_set_profile_name (struct tgl_state *TLS, const char *first_name, int first_name_len, const char *last_name, int last_name_len, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, struct tgl_user *U), void *callback_extra) {
   clear_packet ();
   out_int (CODE_account_update_profile);
-  out_cstring (first_name, first_name_len);
-  out_cstring (last_name, last_name_len);
+  out_int ((first_name && first_name_len ? 1 : 0) | (last_name && last_name_len ? 2 : 0));
+  if (first_name && first_name_len) {
+    out_cstring (first_name, first_name_len);
+  }
+  if (last_name && last_name_len) {
+    out_cstring (last_name, last_name_len);
+  }
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &set_profile_name_methods, 0, callback, callback_extra);
 }
@@ -2373,6 +2382,7 @@ static struct query_methods contact_search_methods = {
 void tgl_do_contact_search (struct tgl_state *TLS, const char *name, int name_len, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, tgl_peer_t *U), void *callback_extra) {
   clear_packet ();
   out_int (CODE_contacts_resolve_username);
+  out_int (0);
   out_cstring (name, name_len);
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &contact_search_methods, 0, callback, callback_extra);
@@ -2507,8 +2517,9 @@ void tgl_do_forward_messages (struct tgl_state *TLS, tgl_peer_id_t id, int n, co
       out_int (CODE_messages_forward_messages);
 
   unsigned f = 0;
-  if (flags & TGLMF_POST_AS_CHANNEL) {
-    f |= 16;
+  int send_as = (flags & TGLMF_POST_AS_CHANNEL) != 0;
+  if (send_as) {
+    f |= (1 << 13);
   }
   out_int (f);
 
@@ -2533,9 +2544,12 @@ void tgl_do_forward_messages (struct tgl_state *TLS, tgl_peer_id_t id, int n, co
   }
 
   out_peer_id (TLS, id);
+  if (send_as) {
+    out_peer_id (TLS, id);
+  }
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, E, callback, callback_extra);
-        
+
   tfree (ids, n * sizeof (tgl_message_id_t));
 }
 
@@ -2567,13 +2581,18 @@ void tgl_do_forward_message (struct tgl_state *TLS, tgl_peer_id_t peer_id, tgl_m
   }
   
   clear_packet ();
-      out_int (CODE_messages_forward_messages);
+  out_int (CODE_messages_forward_messages);
+  out_int (0); /* flags */
   tgl_peer_id_t from_peer = tgl_msg_id_to_peer_id (msg_id);
   out_peer_id (TLS, from_peer);
+  out_int (CODE_vector);
+  out_int (1);
   out_int (msg_id.id);
 
   struct messages_send_extra *E = talloc0 (sizeof (*E));
   E->id = tgl_peer_id_to_random_msg_id (peer_id);
+  out_int (CODE_vector);
+  out_int (1);
   out_long (E->id.id);
 
   out_peer_id (TLS, peer_id);
@@ -2592,18 +2611,29 @@ void tgl_do_send_contact (struct tgl_state *TLS, tgl_peer_id_t id, const char *p
   int reply_id = flags >> 32;
 
   clear_packet ();
+  int send_as = (flags & TGLMF_POST_AS_CHANNEL) != 0;
   out_int (CODE_messages_send_media);
-  out_int (reply_id ? 1 : 0);
-  if (reply_id) { out_int (reply_id); }
+  out_int ((reply_id ? 1 : 0) | (send_as ? (1 << 13) : 0));
   out_peer_id (TLS, id);
+  if (reply_id) {
+    out_int (CODE_input_reply_to_message);
+    out_int (0);
+    out_int (reply_id);
+  }
   out_int (CODE_input_media_contact);
   out_cstring (phone, phone_len);
   out_cstring (first_name, first_name_len);
   out_cstring (last_name, last_name_len);
+  out_string ("");
+
+  out_string ("");
 
   struct messages_send_extra *E = talloc0 (sizeof (*E));
   E->id = tgl_peer_id_to_random_msg_id (id);
   out_long (E->id.id);
+  if (send_as) {
+    out_peer_id (TLS, id);
+  }
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, E, callback, callback_extra);
 }
@@ -2680,39 +2710,44 @@ void tgl_do_forward_media (struct tgl_state *TLS, tgl_peer_id_t peer_id, tgl_mes
     return;
   }
   clear_packet ();
+  int send_as = (flags & TGLMF_POST_AS_CHANNEL) != 0;
   out_int (CODE_messages_send_media);
-  int f = 0;
-  if (flags & TGLMF_POST_AS_CHANNEL) {
-    f |= 16;
-  }
-  out_int (f);
+  out_int (send_as ? (1 << 13) : 0);
   out_peer_id (TLS, peer_id);
   switch (M->media.type) {
   case tgl_message_media_photo:
     assert (M->media.photo);
     out_int (CODE_input_media_photo);
+    out_int (0);
     out_int (CODE_input_photo);
     out_long (M->media.photo->id);
     out_long (M->media.photo->access_hash);
-    out_string ("");
+    out_cstring (M->media.photo->file_reference ? M->media.photo->file_reference : "",
+                 M->media.photo->file_reference_len);
     break;
   case tgl_message_media_document:
   case tgl_message_media_audio:
   case tgl_message_media_video:
     assert (M->media.document);
     out_int (CODE_input_media_document);
+    out_int (0);
     out_int (CODE_input_document);
     out_long (M->media.document->id);
     out_long (M->media.document->access_hash);
-    out_string ("");
+    out_cstring (M->media.document->file_reference ? M->media.document->file_reference : "",
+                 M->media.document->file_reference_len);
     break;
   default:
     assert (0);
   }
+  out_cstring (M->message ? M->message : "", M->message ? M->message_len : 0);
 
   struct messages_send_extra *E = talloc0 (sizeof (*E));
   E->id = tgl_peer_id_to_random_msg_id (peer_id);
   out_long (E->id.id);
+  if (send_as) {
+    out_peer_id (TLS, peer_id);
+  }
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, E, callback, callback_extra);
 }
@@ -2726,22 +2761,29 @@ void tgl_do_send_location (struct tgl_state *TLS, tgl_peer_id_t peer_id, double 
   } else {
     int reply_id = flags >> 32;
     clear_packet ();
+    int send_as = (flags & TGLMF_POST_AS_CHANNEL) != 0;
     out_int (CODE_messages_send_media);
-    unsigned f = reply_id ? 1 : 0;
-    if (flags & TGLMF_POST_AS_CHANNEL) {
-      f |= 16;
-    }
+    unsigned f = (reply_id ? 1 : 0) | (send_as ? (1 << 13) : 0);
     out_int (f);
-    if (reply_id) { out_int (reply_id); }
     out_peer_id (TLS, peer_id);
+    if (reply_id) {
+      out_int (CODE_input_reply_to_message);
+      out_int (0);
+      out_int (reply_id);
+    }
     out_int (CODE_input_media_geo_point);
     out_int (CODE_input_geo_point);
+    out_int (0);
     out_double (latitude);
     out_double (longitude);
+    out_string ("");
 
     struct messages_send_extra *E = talloc0 (sizeof (*E));
     E->id = tgl_peer_id_to_random_msg_id (peer_id);
     out_long (E->id.id);
+    if (send_as) {
+      out_peer_id (TLS, peer_id);
+    }
 
     tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, E, callback, callback_extra);
   }
@@ -2843,11 +2885,8 @@ static struct query_methods channels_set_about_methods = {
 
 void tgl_do_channel_set_about (struct tgl_state *TLS, tgl_peer_id_t id, const char *about, int about_len, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   clear_packet ();
-      out_int (CODE_channels_update_username);
-  assert (tgl_get_peer_type (id) == TGL_PEER_CHANNEL);
-  out_int (CODE_input_channel);
-  out_long (tgl_get_peer_id (id));
-  out_long (id.access_hash);
+  out_int (CODE_messages_edit_chat_about);
+  out_peer_id (TLS, id);
   out_cstring (about, about_len);
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &channels_set_about_methods, 0, callback, callback_extra);
 }
@@ -2870,6 +2909,7 @@ void tgl_do_channel_set_username (struct tgl_state *TLS, tgl_peer_id_t id, const
 void tgl_do_channel_set_admin (struct tgl_state *TLS, tgl_peer_id_t channel_id, tgl_peer_id_t user_id, int type, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   clear_packet ();
   out_int (CODE_channels_edit_admin);
+  out_int (0); /* flags */
   assert (tgl_get_peer_type (channel_id) == TGL_PEER_CHANNEL);
   assert (tgl_get_peer_type (user_id) == TGL_PEER_USER);
   out_int (CODE_input_channel);
@@ -2878,16 +2918,15 @@ void tgl_do_channel_set_admin (struct tgl_state *TLS, tgl_peer_id_t channel_id, 
   out_int (CODE_input_user);
   out_long (tgl_get_peer_id (user_id));
   out_long (user_id.access_hash);
-  switch (type) {
-  case 1:
-      out_int (CODE_chat_admin_rights);
-    break;
-  case 2:
-      out_int (CODE_chat_admin_rights);
-    break;
-  default:
-      out_int (CODE_chat_admin_rights);
-    break;
+  out_int (CODE_chat_admin_rights);
+  if (type == 1) {
+    /* change_info | delete_messages | ban_users | invite_users | pin_messages */
+    out_int ((1 << 0) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 7));
+  } else if (type == 2) {
+    out_int ((1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 7) |
+             (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13));
+  } else {
+    out_int (0);
   }
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
 }
@@ -2972,6 +3011,7 @@ void _tgl_do_channel_get_members  (struct tgl_state *TLS, struct channel_get_mem
     break;
   case 3:
     out_int (CODE_channel_participants_kicked);
+    out_string ("");
     break;
   case 4:
     out_int (CODE_channel_participants_bots);
@@ -2982,7 +3022,8 @@ void _tgl_do_channel_get_members  (struct tgl_state *TLS, struct channel_get_mem
   }
   out_int (E->offset);
   out_int (E->limit);
-  
+  out_long (0); /* hash */
+
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &channels_get_members_methods, E, callback, callback_extra);
 }
 
@@ -3405,16 +3446,23 @@ static void download_next_part (struct tgl_state *TLS, struct download *D, void 
     out_long (D->volume);
     out_int (D->local_id);
     out_long (D->secret);
+    out_cstring (D->file_reference && D->file_reference_len > 0 ? D->file_reference : "",
+                 D->file_reference && D->file_reference_len > 0 ? D->file_reference_len : 0);
   } else if (D->type == CODE_input_photo_file_location) {
     /* Layer 224+: inputPhotoFileLocation */
     out_int (CODE_input_photo_file_location);
     out_long (D->id);
     out_long (D->access_hash);
-    /* file_reference: bytes */
     out_cstring (D->file_reference && D->file_reference_len > 0 ? D->file_reference : "",
                  D->file_reference && D->file_reference_len > 0 ? D->file_reference_len : 0);
-    /* thumb_size: string */
     out_string (D->thumb_size ? D->thumb_size : "x");
+  } else if (D->type == CODE_input_document_file_location) {
+    out_int (CODE_input_document_file_location);
+    out_long (D->id);
+    out_long (D->access_hash);
+    out_cstring (D->file_reference && D->file_reference_len > 0 ? D->file_reference : "",
+                 D->file_reference && D->file_reference_len > 0 ? D->file_reference_len : 0);
+    out_string (D->thumb_size ? D->thumb_size : "");
   } else {
     if (D->iv) {
       out_int (CODE_input_encrypted_file_location);
@@ -3540,19 +3588,54 @@ void tgl_do_load_photo (struct tgl_state *TLS, struct tgl_photo *photo, void (*c
 }
 
 void tgl_do_load_document_thumb (struct tgl_state *TLS, struct tgl_document *video, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, const char *filename), void *callback_extra) {
-  tgl_do_load_photo_size (TLS, &video->thumb, callback, callback_extra);
+  if (!video || !video->thumb.type) {
+    tgl_set_query_error (TLS, EINVAL, "Bad document thumb");
+    if (callback) {
+      callback (TLS, callback_extra, 0, 0);
+    }
+    return;
+  }
+  struct download *D = talloc0 (sizeof (*D));
+  D->type = CODE_input_document_file_location;
+  D->offset = 0;
+  D->size = video->thumb.size;
+  D->id = video->id;
+  D->access_hash = video->access_hash;
+  D->dc = video->dc_id;
+  D->fd = -1;
+  D->file_reference_len = video->file_reference_len;
+  if (video->file_reference && video->file_reference_len > 0) {
+    D->file_reference = talloc (video->file_reference_len);
+    memcpy (D->file_reference, video->file_reference, video->file_reference_len);
+  }
+  D->thumb_size = tstrdup (video->thumb.type);
+  if (!D->size) {
+    tgl_set_query_error (TLS, EINVAL, "Bad document thumb size");
+    download_free (D);
+    if (callback) {
+      callback (TLS, callback_extra, 0, 0);
+    }
+    return;
+  }
+  download_next_part (TLS, D, callback, callback_extra);
 }
 
 static void _tgl_do_load_document (struct tgl_state *TLS, struct tgl_document *V, struct download *D, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, const char *filename), void *callback_extra) {
   assert (V);
+  D->type = CODE_input_document_file_location;
   D->offset = 0;
   D->size = V->size;
   D->id = V->id;
   D->access_hash = V->access_hash;
   D->dc = V->dc_id;
-  D->name = V->caption;
+  D->name = 0;
   D->fd = -1;
-  
+  D->file_reference_len = V->file_reference_len;
+  if (V->file_reference && V->file_reference_len > 0) {
+    D->file_reference = talloc (V->file_reference_len);
+    memcpy (D->file_reference, V->file_reference, V->file_reference_len);
+  }
+
   if (V->mime_type) {
     char *r = tg_extension_by_mime (V->mime_type);
     if (r) {
@@ -3563,25 +3646,25 @@ static void _tgl_do_load_document (struct tgl_state *TLS, struct tgl_document *V
 }
 
 void tgl_do_load_document (struct tgl_state *TLS, struct tgl_document *V, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, const char *filename), void *callback_extra) {
-  
+
   struct download *D = talloc0 (sizeof (*D));
   D->type = CODE_input_document_file_location;
-  
+
   _tgl_do_load_document (TLS, V, D, callback, callback_extra);
 }
 
 void tgl_do_load_video (struct tgl_state *TLS, struct tgl_document *V, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, const char *filename), void *callback_extra) {
 
   struct download *D = talloc0 (sizeof (*D));
-      out_int (CODE_input_document_file_location);
-  
+  D->type = CODE_input_document_file_location;
+
   _tgl_do_load_document (TLS, V, D, callback, callback_extra);
 }
 
 void tgl_do_load_audio (struct tgl_state *TLS, struct tgl_document *V, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, const char *filename), void *callback_extra) {
-  
+
   struct download *D = talloc0 (sizeof (*D));
-      out_int (CODE_input_document_file_location);
+  D->type = CODE_input_document_file_location;
 
   _tgl_do_load_document (TLS, V, D, callback, callback_extra);
 }
@@ -3705,6 +3788,7 @@ void tgl_do_add_contact (struct tgl_state *TLS, const char *phone, int phone_len
   out_int (CODE_vector);
   out_int (1);
   out_int (CODE_input_phone_contact);
+  out_int (0);
   long long r;
   tglt_secure_random (&r, 8);
   out_long (r);
@@ -3740,8 +3824,9 @@ void tgl_do_del_contact (struct tgl_state *TLS, tgl_peer_id_t id, void (*callbac
     return;
   }
   clear_packet ();
-      out_int (CODE_contacts_delete_contacts);
-
+  out_int (CODE_contacts_delete_contacts);
+  out_int (CODE_vector);
+  out_int (1);
   out_int (CODE_input_user);
   out_long (tgl_get_peer_id (id));
   out_long (id.access_hash);
@@ -3843,10 +3928,14 @@ static void _tgl_do_msg_search (struct tgl_state *TLS, struct msg_search_extra *
   clear_packet ();
   if (tgl_get_peer_type (E->id) == TGL_PEER_UNKNOWN) {
     out_int (CODE_messages_search_global);
+    out_int (0); /* flags */
     out_string (E->query);
-    out_int (0);
+    out_int (CODE_input_messages_filter_empty);
+    out_int (E->from);
+    out_int (E->to);
+    out_int (0); /* offset_rate */
     out_int (CODE_input_peer_empty);
-    out_int (E->offset);
+    out_int (E->max_id ? E->max_id : E->offset);
     out_int (E->limit);
   } else {
     out_int (CODE_messages_search);
@@ -3855,11 +3944,14 @@ static void _tgl_do_msg_search (struct tgl_state *TLS, struct msg_search_extra *
 
     out_string (E->query);
     out_int (CODE_input_messages_filter_empty);
-    out_int (E->from);
-    out_int (E->to);
-    out_int (E->offset); // offset
-    out_int (E->max_id); // max_id
+    out_int (E->from); /* min_date */
+    out_int (E->to); /* max_date */
+    out_int (E->max_id ? E->max_id : E->offset); /* offset_id */
+    out_int (0); /* add_offset */
     out_int (E->limit);
+    out_int (0); /* max_id */
+    out_int (0); /* min_id */
+    out_long (0); /* hash */
   }
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &msg_search_methods, E, callback, callback_extra);
 }
@@ -4175,6 +4267,25 @@ int tgl_do_visualize_key (struct tgl_state *TLS, tgl_peer_id_t id, unsigned char
 
 /* {{{ Add user to chat */
 
+static int invited_users_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
+  struct tl_ds_messages_invited_users *DS_MIU = D;
+  if (DS_MIU && DS_MIU->updates) {
+    tglu_work_any_updates (TLS, 1, DS_MIU->updates, NULL);
+    tglu_work_any_updates (TLS, 0, DS_MIU->updates, NULL);
+  }
+  if (q->callback) {
+    ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 1);
+  }
+  return 0;
+}
+
+static struct query_methods invited_users_methods = {
+  .on_answer = invited_users_on_answer,
+  .on_error = q_void_on_error,
+  .type = TYPE_TO_PARAM(messages_invited_users),
+  .name = "invite users"
+};
+
 void tgl_do_add_user_to_chat (struct tgl_state *TLS, tgl_peer_id_t chat_id, tgl_peer_id_t id, int limit, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   clear_packet ();
   out_int (CODE_messages_add_chat_user);
@@ -4186,12 +4297,13 @@ void tgl_do_add_user_to_chat (struct tgl_state *TLS, tgl_peer_id_t chat_id, tgl_
   out_long (id.access_hash);
   out_int (limit);
 
-  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &invited_users_methods, 0, callback, callback_extra);
 }
 
 void tgl_do_del_user_from_chat (struct tgl_state *TLS, tgl_peer_id_t chat_id, tgl_peer_id_t id, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   clear_packet ();
   out_int (CODE_messages_delete_chat_user);
+  out_int (0); /* flags */
   out_long (tgl_get_peer_id (chat_id));
 
   assert (tgl_get_peer_type (id) == TGL_PEER_USER);
@@ -4218,21 +4330,21 @@ void tgl_do_channel_invite_user (struct tgl_state *TLS, tgl_peer_id_t channel_id
   out_long (tgl_get_peer_id (id));
   out_long (id.access_hash);
 
-  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &invited_users_methods, 0, callback, callback_extra);
 }
 
 void tgl_do_channel_kick_user (struct tgl_state *TLS, tgl_peer_id_t channel_id, tgl_peer_id_t id, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   clear_packet ();
-      out_int (CODE_channels_edit_banned);
+  out_int (CODE_channels_edit_banned);
   out_int (CODE_input_channel);
   out_long (channel_id.peer_id);
   out_long (channel_id.access_hash);
 
-  out_int (CODE_input_user);
-  out_long (tgl_get_peer_id (id));
-  out_long (id.access_hash);
+  out_peer_id (TLS, id);
+  out_int (CODE_chat_banned_rights);
+  out_int (1); /* view_messages */
+  out_int (0); /* until_date */
 
-  out_int (CODE_bool_true);
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
 }
 
@@ -4260,6 +4372,7 @@ void tgl_do_create_secret_chat (struct tgl_state *TLS, tgl_peer_id_t id, void (*
 void tgl_do_create_group_chat (struct tgl_state *TLS, int users_num, tgl_peer_id_t ids[], const char *chat_topic, int chat_topic_len, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   clear_packet ();
   out_int (CODE_messages_create_chat);
+  out_int (0); /* flags */
   out_int (CODE_vector);
   out_int (users_num); // Number of users, currently we support only 1 user.
   int i;
@@ -4277,7 +4390,7 @@ void tgl_do_create_group_chat (struct tgl_state *TLS, int users_num, tgl_peer_id
     out_long (id.access_hash);
   }
   out_cstring (chat_topic, chat_topic_len);
-  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &invited_users_methods, 0, callback, callback_extra);
 }
 /* }}} */
 
@@ -4289,8 +4402,6 @@ void tgl_do_create_channel (struct tgl_state *TLS, int users_num, tgl_peer_id_t 
   out_int (flags); // looks like 2 is disable non-admin messages
   out_cstring (chat_topic, chat_topic_len);
   out_cstring (about, about_len);
-  //out_int (CODE_vector);
-  //out_int (users_num); 
   int i;
   for (i = 0; i < users_num; i++) {
     tgl_peer_id_t id = ids[i];
@@ -4301,9 +4412,6 @@ void tgl_do_create_channel (struct tgl_state *TLS, int users_num, tgl_peer_id_t 
       }
       return;
     }
-    out_int (CODE_input_user);
-    out_long (tgl_get_peer_id (id));
-    out_long (id.access_hash);
   }
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
 }
@@ -4376,6 +4484,7 @@ void tgl_do_delete_msg (struct tgl_state *TLS, tgl_message_id_t *_msg_id, void (
     out_int (msg_id.id);
   } else {
     out_int (CODE_messages_delete_messages);
+    out_int (0); /* flags */
     out_int (CODE_vector);
     out_int (1);
     out_int (msg_id.id);
@@ -4390,15 +4499,20 @@ void tgl_do_delete_msg (struct tgl_state *TLS, tgl_message_id_t *_msg_id, void (
 /* {{{ Export card */
 
 static int export_card_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
-  struct tl_ds_vector *DS_V = D;
+  struct tl_ds_exported_contact_token *DS_ECT = D;
 
-  int n = DS_LVAL (DS_V->f1);
-
-  int *r = talloc (4 * n);
-  int i;
-  for (i = 0; i < n; i++) {
-    r[i] = *(int *)DS_V->f2[i];
+  if (!DS_ECT->url || !DS_ECT->url->len) {
+    tgl_set_query_error (TLS, ENOENT, "empty contact token");
+    if (q->callback) {
+      ((void (*)(struct tgl_state *, void *, int, int, int *))q->callback) (TLS, q->callback_extra, 0, 0, NULL);
+    }
+    return 0;
   }
+
+  int len = DS_ECT->url->len;
+  int n = (len + 3) / 4;
+  int *r = talloc0 (4 * n);
+  memcpy (r, DS_ECT->url->data, len);
 
   if (q->callback) {
     ((void (*)(struct tgl_state *, void *, int, int, int *))q->callback) (TLS, q->callback_extra, 1, n, r);
@@ -4410,7 +4524,7 @@ static int export_card_on_answer (struct tgl_state *TLS, struct query *q, void *
 static struct query_methods export_card_methods = {
   .on_answer = export_card_on_answer,
   .on_error = q_list_on_error,
-  .type = TYPE_TO_PARAM_1(vector, TYPE_TO_PARAM (bare_int)),
+  .type = TYPE_TO_PARAM(exported_contact_token),
   .name = "export card"
 };
 
@@ -4440,11 +4554,21 @@ static struct query_methods import_card_methods = {
 };
 
 void tgl_do_import_card (struct tgl_state *TLS, int size, int *card, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, struct tgl_user *U), void *callback_extra) {
+  if (size <= 0 || !card) {
+    tgl_set_query_error (TLS, EINVAL, "bad contact token");
+    if (callback) {
+      callback (TLS, callback_extra, 0, NULL);
+    }
+    return;
+  }
+  int len = size * 4;
+  char *buf = talloc (len);
+  memcpy (buf, card, len);
+  while (len > 0 && buf[len - 1] == 0) { len --; }
   clear_packet ();
-      out_int (CODE_contacts_import_contact_token);
-  out_int (CODE_vector);
-  out_int (size);
-  out_ints (card, size);
+  out_int (CODE_contacts_import_contact_token);
+  out_cstring (buf, len);
+  tfree (buf, size * 4);
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &import_card_methods, 0, callback, callback_extra);
 }
 /* }}} */
@@ -4455,7 +4579,7 @@ void tgl_do_start_bot (struct tgl_state *TLS, tgl_peer_id_t bot, tgl_peer_id_t c
   out_int (CODE_input_user);
   out_long (tgl_get_peer_id (bot));
   out_long (bot.access_hash);
-  out_long (tgl_get_peer_id (chat));
+  out_peer_id (TLS, chat);
   long long m;
   tglt_secure_random (&m, 8);
   out_long (m);
@@ -4482,6 +4606,7 @@ void tgl_do_send_typing (struct tgl_state *TLS, tgl_peer_id_t id, enum tgl_typin
   if (tgl_get_peer_type (id) != TGL_PEER_ENCR_CHAT) {
     clear_packet ();
     out_int (CODE_messages_set_typing);
+    out_int (0);
     out_peer_id (TLS, id);
     switch (status) {
     case tgl_typing_none:
@@ -4637,6 +4762,7 @@ void tgl_do_get_message (struct tgl_state *TLS, tgl_message_id_t *_msg_id, void 
   out_int (CODE_messages_get_messages);
   out_int (CODE_vector);
   out_int (1);
+  out_int (CODE_input_message_i_d);
   out_int (msg_id.id);
 
 
@@ -4676,7 +4802,8 @@ void tgl_do_export_chat_link (struct tgl_state *TLS, tgl_peer_id_t id, void (*ca
 
   clear_packet ();
   out_int (CODE_messages_export_chat_invite);
-  out_long (tgl_get_peer_id (id));
+  out_int (0); /* flags */
+  out_peer_id (TLS, id);
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &export_chat_link_methods, 0, callback, callback_extra);
 }
@@ -4709,10 +4836,9 @@ void tgl_do_export_channel_link (struct tgl_state *TLS, tgl_peer_id_t id, void (
   }
 
   clear_packet ();
-      out_int (CODE_channels_export_message_link);
-  out_int (CODE_input_channel);
-  out_long (tgl_get_peer_id (id));
-  out_long (id.access_hash);
+  out_int (CODE_messages_export_chat_invite);
+  out_int (0); /* flags */
+  out_peer_id (TLS, id);
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &export_chat_link_methods, 0, callback, callback_extra);
 }
@@ -4729,21 +4855,21 @@ static int set_password_on_answer (struct tgl_state *TLS, struct query *q, void 
 
 static int set_password_on_error (struct tgl_state *TLS, struct query *q, int error_code, int error_len, const char *error) {
   if (error_code == 400) {
-    if (!strcmp (error, "PASSWORD_HASH_INVALID")) {
+    if (error_len == 19 && !memcmp (error, "PASSWORD_HASH_INVALID", 19)) {
       vlogprintf (E_WARNING, "Bad old password\n");
       if (q->callback) {
         ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
       }
       return 0;
     }
-    if (!strcmp (error, "NEW_PASSWORD_BAD")) {
+    if (error_len == 15 && !memcmp (error, "NEW_PASSWORD_BAD", 15)) {
       vlogprintf (E_WARNING, "Bad new password (unchanged or equals hint)\n");
       if (q->callback) {
         ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
       }
       return 0;
     }
-    if (!strcmp (error, "NEW_SALT_INVALID")) {
+    if (error_len == 14 && !memcmp (error, "NEW_SALT_INVALID", 14)) {
       vlogprintf (E_WARNING, "Bad new salt\n");
       if (q->callback) {
         ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
@@ -4765,58 +4891,260 @@ static struct query_methods set_password_methods = {
   .name = "set password"
 };
 
-static void tgl_do_act_set_password (struct tgl_state *TLS, const char *current_password, int current_password_len, const char *new_password, int new_password_len, const char *hint, int hint_len, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
-  (void)TLS;
-  (void)current_password;
-  (void)current_password_len;
-  (void)new_password;
-  (void)new_password_len;
-  (void)hint;
-  (void)hint_len;
-  vlogprintf (E_WARNING, "password change not yet implemented for new API\n");
-  if (callback) callback (TLS, callback_extra, 0);
-}
+struct set_password_algo {
+  char *salt1;
+  int salt1_len;
+  char *salt2;
+  int salt2_len;
+  int g;
+  char *p;
+  int p_len;
+};
 
-struct change_password_extra {
+struct set_password_extra {
   char *hint;
   int hint_len;
+  int has_password;
+  struct set_password_algo current_algo;
+  char *srp_B;
+  int srp_B_len;
+  long long srp_id;
+  struct set_password_algo new_algo;
   void (*callback)(struct tgl_state *, void *, int);
   void *callback_extra;
 };
 
-void tgl_on_new_pwd (struct tgl_state *TLS, const char *pwd[], void *_T);
-void tgl_on_new2_pwd (struct tgl_state *TLS, const char *pwd, void *_T) {
-  struct change_password_extra *E = _T;
-  (void)pwd;
-  tfree_str (E->hint);
-  tfree (E, sizeof (*E));
+static char *set_pwd_copy_str (struct tl_ds_string *s, int *len) {
+  *len = 0;
+  if (!s || !s->len) { return NULL; }
+  *len = s->len;
+  char *r = talloc (s->len);
+  memcpy (r, s->data, s->len);
+  return r;
 }
 
-void tgl_on_new_pwd (struct tgl_state *TLS, const char *pwd[], void *_T) {
-  struct change_password_extra *E = _T;
-  (void)pwd;
-  tfree_str (E->hint);
-  tfree (E, sizeof (*E));
-}
-
-void tgl_on_old_pwd (struct tgl_state *TLS, const char *pwd[], void *_T) {
-  struct change_password_extra *E = _T;
-  (void)pwd;
-  tfree_str (E->hint);
-  tfree (E, sizeof (*E));
-}
-
-static int set_get_password_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
-  (void)TLS;
-  (void)q;
-  (void)D;
+static int set_pwd_copy_algo (struct tl_ds_password_kdf_algo *DS_A, struct set_password_algo *A) {
+  memset (A, 0, sizeof (*A));
+  if (!DS_A || DS_A->magic != CODE_password_kdf_algo_s_h_a256_s_h_a256_p_b_k_d_f2_h_m_a_c_s_h_a512iter100000_s_h_a256_mod_pow ||
+      !DS_A->salt1 || !DS_A->salt2 || !DS_A->g || !DS_A->p || !DS_A->p->len) {
+    return -1;
+  }
+  A->salt1 = set_pwd_copy_str (DS_A->salt1, &A->salt1_len);
+  A->salt2 = set_pwd_copy_str (DS_A->salt2, &A->salt2_len);
+  A->g = DS_LVAL (DS_A->g);
+  A->p = set_pwd_copy_str (DS_A->p, &A->p_len);
+  if (!A->salt1 || !A->salt2 || !A->p) { return -1; }
   return 0;
 }
 
+static void set_pwd_free_algo (struct set_password_algo *A) {
+  if (A->salt1) { tfree (A->salt1, A->salt1_len); }
+  if (A->salt2) { tfree (A->salt2, A->salt2_len); }
+  if (A->p) { tfree (A->p, A->p_len); }
+  memset (A, 0, sizeof (*A));
+}
+
+static void set_pwd_free_extra (struct set_password_extra *E) {
+  if (!E) { return; }
+  if (E->hint) { tfree_str (E->hint); }
+  set_pwd_free_algo (&E->current_algo);
+  set_pwd_free_algo (&E->new_algo);
+  if (E->srp_B) { tfree (E->srp_B, E->srp_B_len); }
+  tfree (E, sizeof (*E));
+}
+
+static void set_password_submit (struct tgl_state *TLS, struct set_password_extra *E,
+                                 const char *current_password, int current_password_len,
+                                 const char *new_password, int new_password_len) {
+  unsigned char A[256], M1[32], new_hash[32];
+  int have_proof = 0;
+  if (E->has_password) {
+    if (!E->current_algo.p || !E->current_algo.salt1 || !E->current_algo.salt2 || !E->srp_B) {
+      tgl_set_query_error (TLS, EPROTO, "Invalid current password SRP parameters");
+      goto fail;
+    }
+    if (!current_password) { current_password = ""; current_password_len = 0; }
+    struct tgl_srp_params params = {
+      .salt1 = (const unsigned char *)E->current_algo.salt1,
+      .salt1_len = E->current_algo.salt1_len,
+      .salt2 = (const unsigned char *)E->current_algo.salt2,
+      .salt2_len = E->current_algo.salt2_len,
+      .g = E->current_algo.g,
+      .p = (const unsigned char *)E->current_algo.p,
+      .p_len = E->current_algo.p_len,
+      .B = (const unsigned char *)E->srp_B,
+      .B_len = E->srp_B_len
+    };
+    char *pwd = tstrndup (current_password, current_password_len);
+    int r = tgl_srp_compute_proof (TLS, &params, pwd, A, M1);
+    tfree_str (pwd);
+    if (r < 0) {
+      tgl_set_query_error (TLS, EPROTO, "SRP proof computation failed");
+      goto fail;
+    }
+    have_proof = 1;
+  }
+
+  if (new_password && new_password_len > 0) {
+    if (!E->new_algo.p || !E->new_algo.salt1 || !E->new_algo.salt2) {
+      tgl_set_query_error (TLS, EPROTO, "No password KDF algorithm available");
+      goto fail;
+    }
+    tgl_srp_password_hash (new_password, new_password_len,
+                           (const unsigned char *)E->new_algo.salt1, E->new_algo.salt1_len,
+                           (const unsigned char *)E->new_algo.salt2, E->new_algo.salt2_len,
+                           new_hash);
+  }
+
+  clear_packet ();
+  out_int (CODE_account_update_password_settings);
+  if (have_proof) {
+    out_int (CODE_input_check_password_s_r_p);
+    out_long (E->srp_id);
+    out_cstring ((const char *)A, sizeof (A));
+    out_cstring ((const char *)M1, sizeof (M1));
+  } else {
+    out_int (CODE_input_check_password_empty);
+  }
+  out_int (CODE_account_password_input_settings);
+  if (new_password && new_password_len > 0) {
+    out_int (1);
+    out_int (CODE_password_kdf_algo_s_h_a256_s_h_a256_p_b_k_d_f2_h_m_a_c_s_h_a512iter100000_s_h_a256_mod_pow);
+    out_cstring (E->new_algo.salt1, E->new_algo.salt1_len);
+    out_cstring (E->new_algo.salt2, E->new_algo.salt2_len);
+    out_int (E->new_algo.g);
+    out_cstring (E->new_algo.p, E->new_algo.p_len);
+    out_cstring ((const char *)new_hash, sizeof (new_hash));
+    out_cstring (E->hint ? E->hint : "", E->hint ? E->hint_len : 0);
+  } else {
+    out_int (0);
+  }
+  memset (A, 0, sizeof (A));
+  memset (M1, 0, sizeof (M1));
+  memset (new_hash, 0, sizeof (new_hash));
+
+  void (*callback)(struct tgl_state *, void *, int) = E->callback;
+  void *callback_extra = E->callback_extra;
+  set_pwd_free_extra (E);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &set_password_methods, 0, callback, callback_extra);
+  return;
+
+fail:
+  memset (A, 0, sizeof (A));
+  memset (M1, 0, sizeof (M1));
+  memset (new_hash, 0, sizeof (new_hash));
+  {
+    void (*callback)(struct tgl_state *, void *, int) = E->callback;
+    void *callback_extra = E->callback_extra;
+    set_pwd_free_extra (E);
+    if (callback) { callback (TLS, callback_extra, 0); }
+  }
+}
+
+static void set_password_prompt_old (struct tgl_state *TLS, const char *pwd[], void *arg) {
+  struct set_password_extra *E = arg;
+  if (strcmp (pwd[1], pwd[2])) {
+    vlogprintf (E_ERROR, "passwords do not match\n");
+    TLS->callback.get_values (TLS, tgl_cur_and_new_password, "old password, new password, confirm:", 3, set_password_prompt_old, E);
+    return;
+  }
+  set_password_submit (TLS, E, pwd[0], (int)strlen (pwd[0]), pwd[1], (int)strlen (pwd[1]));
+}
+
+static void set_password_prompt_new (struct tgl_state *TLS, const char *pwd[], void *arg) {
+  struct set_password_extra *E = arg;
+  if (strcmp (pwd[0], pwd[1])) {
+    vlogprintf (E_ERROR, "passwords do not match\n");
+    TLS->callback.get_values (TLS, tgl_new_password, "new password, confirm:", 2, set_password_prompt_new, E);
+    return;
+  }
+  set_password_submit (TLS, E, NULL, 0, pwd[0], (int)strlen (pwd[0]));
+}
+
+static int set_get_password_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
+  struct tl_ds_account_password *DS_AP = D;
+  struct set_password_extra *E = talloc0 (sizeof (*E));
+  if (q->extra) {
+    E->hint = q->extra;
+    E->hint_len = (int)strlen (E->hint);
+  }
+  E->callback = (void (*)(struct tgl_state *, void *, int))q->callback;
+  E->callback_extra = q->callback_extra;
+
+  if (!DS_AP) {
+    tgl_set_query_error (TLS, EPROTO, "Invalid account.password response");
+    goto fail;
+  }
+
+  E->has_password = DS_BVAL (DS_AP->has_password) || (DS_AP->current_algo && DS_AP->srp_B && DS_AP->srp_id);
+  if (E->has_password) {
+    if (set_pwd_copy_algo (DS_AP->current_algo, &E->current_algo) < 0 ||
+        !DS_AP->srp_B || !DS_AP->srp_id) {
+      tgl_set_query_error (TLS, EPROTO, "Invalid account.password SRP parameters");
+      goto fail;
+    }
+    E->srp_B = set_pwd_copy_str (DS_AP->srp_B, &E->srp_B_len);
+    E->srp_id = DS_LVAL (DS_AP->srp_id);
+  }
+
+  if (set_pwd_copy_algo (DS_AP->new_algo, &E->new_algo) < 0) {
+    if (E->current_algo.p) {
+      E->new_algo.g = E->current_algo.g;
+      E->new_algo.p_len = E->current_algo.p_len;
+      E->new_algo.p = talloc (E->new_algo.p_len);
+      memcpy (E->new_algo.p, E->current_algo.p, E->new_algo.p_len);
+    } else {
+      tgl_set_query_error (TLS, EPROTO, "No password KDF algorithm in account.password");
+      goto fail;
+    }
+  }
+  if (!E->new_algo.salt1) {
+    E->new_algo.salt1_len = 8;
+    E->new_algo.salt1 = talloc (8);
+    tglt_secure_random (E->new_algo.salt1, 8);
+  }
+  if (!E->new_algo.salt2) {
+    E->new_algo.salt2_len = 8;
+    E->new_algo.salt2 = talloc (8);
+    tglt_secure_random (E->new_algo.salt2, 8);
+  }
+
+  if (E->has_password) {
+    char prompt[256];
+    int hint_len = DS_AP->hint ? DS_AP->hint->len : 0;
+    const char *hint = DS_AP->hint ? DS_AP->hint->data : "";
+    snprintf (prompt, sizeof (prompt), "type password (hint %.*s): ", hint_len, hint);
+    TLS->callback.get_values (TLS, tgl_cur_and_new_password, prompt, 3, set_password_prompt_old, E);
+  } else {
+    TLS->callback.get_values (TLS, tgl_new_password, "new password: ", 2, set_password_prompt_new, E);
+  }
+  return 0;
+
+fail:
+  {
+    void (*callback)(struct tgl_state *, void *, int) = E->callback;
+    void *callback_extra = E->callback_extra;
+    set_pwd_free_extra (E);
+    if (callback) { callback (TLS, callback_extra, 0); }
+  }
+  return 0;
+}
+
+static int set_get_password_on_error (struct tgl_state *TLS, struct query *q, int error_code, int error_len, const char *error) {
+  if (q->extra) {
+    tfree_str (q->extra);
+    q->extra = NULL;
+  }
+  tgl_set_query_error (TLS, EPROTO, "RPC_CALL_FAIL %d: %.*s", error_code, error_len, error);
+  if (q->callback) {
+    ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
+  }
+  return 0;
+}
 
 static struct query_methods set_get_password_methods = {
   .on_answer = set_get_password_on_answer,
-  .on_error = q_void_on_error,
+  .on_error = set_get_password_on_error,
   .type = TYPE_TO_PARAM(account_password),
   .name = "get password"
 };
@@ -4826,61 +5154,68 @@ void tgl_do_set_password (struct tgl_state *TLS, const char *hint, int hint_len,
   out_int (CODE_account_get_password);
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &set_get_password_methods, hint ? tstrndup (hint, hint_len) : NULL, callback, callback_extra);
 }
+struct multi_send_ctx {
+  struct tgl_state *TLS;
+  int num;
+  int index;
+  int failed;
+  tgl_peer_id_t *peers;
+  char *text;
+  int text_len;
+  unsigned long long flags;
+  void (*callback)(struct tgl_state *TLS, void *extra, int success);
+  void *callback_extra;
+};
+
+static void multi_send_next (struct multi_send_ctx *E);
+
+static void multi_send_one_cb (struct tgl_state *TLS, void *extra, int success, struct tgl_message *M) {
+  (void)M;
+  struct multi_send_ctx *E = extra;
+  if (!success) { E->failed = 1; }
+  E->index ++;
+  if (E->index < E->num) {
+    multi_send_next (E);
+    return;
+  }
+  void (*callback)(struct tgl_state *, void *, int) = E->callback;
+  void *callback_extra = E->callback_extra;
+  int ok = !E->failed;
+  int num = E->num;
+  int text_len = E->text_len;
+  tgl_peer_id_t *peers = E->peers;
+  char *text = E->text;
+  tfree (E, sizeof (*E));
+  if (callback) {
+    callback (TLS, callback_extra, ok);
+  }
+  tfree (peers, num * sizeof (tgl_peer_id_t));
+  tfree (text, text_len);
+}
+
+static void multi_send_next (struct multi_send_ctx *E) {
+  tgl_do_send_message (E->TLS, E->peers[E->index], E->text, E->text_len, E->flags, NULL, multi_send_one_cb, E);
+}
+
 void tgl_do_send_messages (struct tgl_state *TLS, int num, tgl_peer_id_t peer_id[], const char *text, int text_len, int flags, void (*callback)(struct tgl_state *TLS, void *extra, int success), void *callback_extra) {
-
-
   assert (num <= 1000);
-
-  struct messages_send_extra *E = talloc0 (sizeof (*E));
-  E->multi = 1;
-  E->count = num;
-  E->list = talloc (sizeof (tgl_message_id_t) * num);
-
-  int date = time (0);
-  struct tl_ds_message_media TDSM;
-  TDSM.magic = CODE_message_media_empty;
-
-  int i;
-  for (i = 0; i < num; i++) {
-    assert (tgl_get_peer_type (peer_id[i]) == TGL_PEER_USER);
-
-    int disable_preview = flags & TGL_SEND_MSG_FLAG_DISABLE_PREVIEW;
-    if (!(flags & TGL_SEND_MSG_FLAG_ENABLE_PREVIEW) && TLS->disable_link_preview) {
-      disable_preview = 1;
+  if (num <= 0) {
+    if (callback) {
+      callback (TLS, callback_extra, 1);
     }
-    if (disable_preview) {
-      disable_preview = TGLMF_DISABLE_PREVIEW;
-    }
-
-    struct tgl_message_id id = tgl_peer_id_to_random_msg_id (peer_id[i]);
-    E->list[i] = id;
-
-    tgl_peer_id_t from_id = TLS->our_id;
-    bl_do_edit_message (TLS, &id, &from_id, &peer_id[i], NULL, NULL, &date, text, text_len, &TDSM, NULL, NULL, NULL, NULL, TGLMF_UNREAD | TGLMF_OUT | TGLMF_PENDING | TGLMF_CREATE | TGLMF_CREATED | disable_preview);
+    return;
   }
-
-  clear_packet ();
-      out_int (CODE_messages_send_message);
-  out_int (CODE_vector);
-  out_int (num);
-  for (i = 0; i < num; i++) {
-    assert (tgl_get_peer_type (peer_id[i]) == TGL_PEER_USER);
-
-    out_int (CODE_input_user);
-    out_long (tgl_get_peer_id (peer_id[i]));
-    out_long (peer_id[i].access_hash);
-  }
-
-  out_int (CODE_vector);
-  out_int (num);
-  for (i = 0; i < num; i++) {
-    out_long (E->list[i].id);
-  }
-  out_cstring (text, text_len);
-
-  out_int (CODE_message_media_empty);
-
-  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, E, callback, callback_extra);
+  struct multi_send_ctx *E = talloc0 (sizeof (*E));
+  E->TLS = TLS;
+  E->num = num;
+  E->peers = talloc (sizeof (tgl_peer_id_t) * num);
+  memcpy (E->peers, peer_id, sizeof (tgl_peer_id_t) * num);
+  E->text = tmemdup (text, text_len);
+  E->text_len = text_len;
+  E->flags = (unsigned long long) (unsigned int) flags;
+  E->callback = callback;
+  E->callback_extra = callback_extra;
+  multi_send_next (E);
 }
 /* }}} */
 
@@ -4911,9 +5246,8 @@ void tgl_do_block_user (struct tgl_state *TLS, tgl_peer_id_t id, void (*callback
   clear_packet ();
 
   out_int (CODE_contacts_block);
-  out_int (CODE_input_user);
-  out_long (tgl_get_peer_id (id));
-  out_long (id.access_hash);
+  out_int (0);
+  out_peer_id (TLS, id);
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &block_user_methods, 0, callback, callback_extra);
 }
 
@@ -4929,17 +5263,23 @@ void tgl_do_unblock_user (struct tgl_state *TLS, tgl_peer_id_t id, void (*callba
   clear_packet ();
 
   out_int (CODE_contacts_unblock);
-  
-  out_int (CODE_input_user);
-  out_long (tgl_get_peer_id (id));
-  out_long (id.access_hash);
+  out_int (0);
+  out_peer_id (TLS, id);
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &block_user_methods, 0, callback, callback_extra);
 }
 /* }}} */
 
 /* {{{ get terms of service */
 static int get_tos_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
-  struct tl_ds_help_terms_of_service *DS_T = D;
+  struct tl_ds_help_terms_of_service_update *DS_U = D;
+  struct tl_ds_help_terms_of_service *DS_T = DS_U && DS_U->magic == CODE_help_terms_of_service_update ? DS_U->terms_of_service : NULL;
+  if (!DS_T || !DS_T->text) {
+    tgl_set_query_error (TLS, ENOENT, "no terms of service");
+    if (q->callback) {
+      ((void (*)(struct tgl_state *, void *, int, char *))q->callback)(TLS, q->callback_extra, 0, NULL);
+    }
+    return 0;
+  }
   int l = DS_T->text->len;
   char *s = talloc (l + 1);
   char *str = DS_T->text->data;
@@ -4982,15 +5322,13 @@ static int get_tos_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
 static struct query_methods get_tos_methods = {
   .on_answer = get_tos_on_answer,
   .on_error = q_ptr_on_error,
-  .type = TYPE_TO_PARAM (help_terms_of_service),
+  .type = TYPE_TO_PARAM (help_terms_of_service_update),
   .name = "get tos"
 };
 
 void tgl_do_get_terms_of_service (struct tgl_state *TLS, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, const char *ans), void *callback_extra) {
   clear_packet ();
-
-      out_int (CODE_help_get_config);
-  out_string ("");
+  out_int (CODE_help_get_terms_of_service_update);
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &get_tos_methods, 0, callback, callback_extra);
 }
 /* }}} */
@@ -5585,18 +5923,79 @@ void tgl_do_set_phone_number (struct tgl_state *TLS, const char *phonenumber, in
   tgl_do_insert_header (TLS);
   out_int (CODE_account_send_change_phone_code);
   out_cstring (E->phone, E->phone_len);
+  out_int (CODE_code_settings);
+  out_int (0);
   E->callback = callback;
   E->callback_extra = callback_extra;
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_change_code_methods, NULL, tgl_set_phone_number_cb, E);
 }
 // Stub implementations for API-changed functions
-void tgl_do_send_broadcast (struct tgl_state *TLS, int num, tgl_peer_id_t peer_id[], const char *text, int text_len, unsigned long long flags, void (*callback)(struct tgl_state *TLS, void *extra, int success, int num, struct tgl_message *ML[]), void *callback_extra) {
-  /* messages.sendBroadcasts API changed in layer 224 - stubbed */
-  vlogprintf (E_WARNING, "send_broadcast: API changed, not implemented\n");
-  if (callback) {
-    callback (TLS, callback_extra, 0, 0, NULL);
+struct broadcast_ctx {
+  struct tgl_state *TLS;
+  int num;
+  int index;
+  int failed;
+  tgl_peer_id_t *peers;
+  char *text;
+  int text_len;
+  unsigned long long flags;
+  struct tgl_message **ML;
+  void (*callback)(struct tgl_state *TLS, void *extra, int success, int num, struct tgl_message *ML[]);
+  void *callback_extra;
+};
+
+static void broadcast_next (struct broadcast_ctx *E);
+
+static void broadcast_one_cb (struct tgl_state *TLS, void *extra, int success, struct tgl_message *M) {
+  struct broadcast_ctx *E = extra;
+  if (!success) { E->failed = 1; }
+  else { E->ML[E->index] = M; }
+  E->index ++;
+  if (E->index < E->num) {
+    broadcast_next (E);
+    return;
   }
+  void (*callback)(struct tgl_state *, void *, int, int, struct tgl_message **) = E->callback;
+  void *callback_extra = E->callback_extra;
+  int ok = !E->failed;
+  int num = E->num;
+  struct tgl_message **ML = E->ML;
+  tgl_peer_id_t *peers = E->peers;
+  char *text = E->text;
+  int text_len = E->text_len;
+  tfree (E, sizeof (*E));
+  if (callback) {
+    callback (TLS, callback_extra, ok, ok ? num : 0, ok ? ML : NULL);
+  }
+  tfree (ML, num * sizeof (void *));
+  tfree (peers, num * sizeof (tgl_peer_id_t));
+  tfree (text, text_len);
+}
+
+static void broadcast_next (struct broadcast_ctx *E) {
+  tgl_do_send_message (E->TLS, E->peers[E->index], E->text, E->text_len, E->flags, NULL, broadcast_one_cb, E);
+}
+
+void tgl_do_send_broadcast (struct tgl_state *TLS, int num, tgl_peer_id_t peer_id[], const char *text, int text_len, unsigned long long flags, void (*callback)(struct tgl_state *TLS, void *extra, int success, int num, struct tgl_message *ML[]), void *callback_extra) {
+  if (num <= 0) {
+    if (callback) {
+      callback (TLS, callback_extra, 1, 0, NULL);
+    }
+    return;
+  }
+  struct broadcast_ctx *E = talloc0 (sizeof (*E));
+  E->TLS = TLS;
+  E->num = num;
+  E->peers = talloc (sizeof (tgl_peer_id_t) * num);
+  memcpy (E->peers, peer_id, sizeof (tgl_peer_id_t) * num);
+  E->text = tmemdup (text, text_len);
+  E->text_len = text_len;
+  E->flags = flags;
+  E->ML = talloc0 (sizeof (void *) * num);
+  E->callback = callback;
+  E->callback_extra = callback_extra;
+  broadcast_next (E);
 }
 
 /* {{{ check password */

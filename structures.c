@@ -915,7 +915,7 @@ void tglf_fetch_document_attribute (struct tgl_state *TLS, struct tgl_document *
     return;
   case CODE_document_attribute_video:
     D->flags |= TGLDF_VIDEO;
-    D->duration = DS_LVAL (DS_DA->duration);
+    D->duration = (int) DS_LVAL (DS_DA->duration);
     D->w = DS_LVAL (DS_DA->w);
     D->h = DS_LVAL (DS_DA->h);
     return;
@@ -958,7 +958,30 @@ struct tgl_document *tglf_fetch_alloc_document (struct tgl_state *TLS, struct tl
   D->size = DS_LVAL (DS_D->size);
   D->dc_id = DS_LVAL (DS_D->dc_id);
 
-  tglf_fetch_photo_size (TLS, &D->thumb, NULL);
+  if (DS_D->file_reference && DS_D->file_reference->len > 0) {
+    D->file_reference_len = DS_D->file_reference->len;
+    D->file_reference = talloc (D->file_reference_len);
+    memcpy (D->file_reference, DS_D->file_reference->data, D->file_reference_len);
+  }
+
+  if (DS_D->thumbs && DS_D->thumbs->cnt) {
+    int n = DS_LVAL (DS_D->thumbs->cnt);
+    int best = -1, best_area = -1;
+    int i;
+    for (i = 0; i < n; i++) {
+      struct tl_ds_photo_size *PS = DS_D->thumbs->data[i];
+      if (!PS || PS->magic != CODE_photo_size || !PS->type) { continue; }
+      if (!DS_LVAL (PS->size) && !PS->bytes) { continue; }
+      int area = DS_LVAL (PS->w) + DS_LVAL (PS->h);
+      if (area > best_area) {
+        best_area = area;
+        best = i;
+      }
+    }
+    if (best >= 0) {
+      tglf_fetch_photo_size (TLS, &D->thumb, DS_D->thumbs->data[best]);
+    }
+  }
 
   if (DS_D->attributes && DS_D->attributes->cnt) {
     int i;
@@ -1137,7 +1160,7 @@ struct tgl_message *tglf_fetch_alloc_message_short (struct tgl_state *TLS, struc
   }
 
   int f = DS_LVAL (DS_U->flags);
-  if (f & 1) flags |= TGLMF_UNREAD;
+  if (!(f & 2)) flags |= TGLMF_UNREAD;
   if (f & 2) flags |= TGLMF_OUT;
   if (f & 16) flags |= TGLMF_MENTION;
 
@@ -1156,13 +1179,13 @@ struct tgl_message *tglf_fetch_alloc_message_short (struct tgl_state *TLS, struc
   bl_do_edit_message (TLS, &msg_id,
     (f & 2) ? &our_id : &peer_id,
     (f & 2) ? &peer_id : &our_id,
-    DS_U->fwd_from ? &fwd_from_id : NULL,
+    (DS_U->fwd_from && DS_U->fwd_from->from_id) ? &fwd_from_id : NULL,
     fwd_date,
     DS_U->date,
     DS_STR (DS_U->message),
     &A,
     NULL,
-    DS_U->reply_to ? DS_U->reply_to->reply_to_msg_id : NULL,
+    (DS_U->reply_to && DS_U->reply_to->reply_to_msg_id) ? DS_U->reply_to->reply_to_msg_id : NULL,
     NULL,
     (void *)DS_U->entities,
     flags
@@ -1200,7 +1223,7 @@ struct tgl_message *tglf_fetch_alloc_message_short_chat (struct tgl_state *TLS, 
   }
 
   int f = DS_LVAL (DS_U->flags);
-  if (f & 1) flags |= TGLMF_UNREAD;
+  if (!(f & 2)) flags |= TGLMF_UNREAD;
   if (f & 2) flags |= TGLMF_OUT;
   if (f & 16) flags |= TGLMF_MENTION;
 
@@ -1217,15 +1240,15 @@ struct tgl_message *tglf_fetch_alloc_message_short_chat (struct tgl_state *TLS, 
   }
 
   bl_do_edit_message (TLS, &msg_id,
-    &from_id,
+    (f & 2) ? &TLS->our_id : &from_id,
     &to_id,
-    DS_U->fwd_from ? &fwd_from_id : NULL,
+    (DS_U->fwd_from && DS_U->fwd_from->from_id) ? &fwd_from_id : NULL,
     fwd_date,
     DS_U->date,
     DS_STR (DS_U->message),
     &A,
     NULL,
-    DS_U->reply_to ? DS_U->reply_to->reply_to_msg_id : NULL,
+    (DS_U->reply_to && DS_U->reply_to->reply_to_msg_id) ? DS_U->reply_to->reply_to_msg_id : NULL,
     NULL,
     (void *)DS_U->entities,
     flags
@@ -1245,6 +1268,8 @@ void tglf_fetch_message_media (struct tgl_state *TLS, struct tgl_message_media *
     M->type = tgl_message_media_photo;
     if (DS_MM->photo) {
       M->photo = tglf_fetch_alloc_photo (TLS, DS_MM->photo);
+    } else {
+      M->type = tgl_message_media_none;
     }
     break;
   case CODE_message_media_geo:
@@ -1263,19 +1288,34 @@ void tglf_fetch_message_media (struct tgl_state *TLS, struct tgl_message_media *
     if (DS_MM->user_id) { M->user_id = DS_LVAL (DS_MM->user_id); }
     break;
   case CODE_message_media_document:
-    M->type = tgl_message_media_document;
-    if (DS_MM->document) {
-      M->document = tglf_fetch_alloc_document (TLS, DS_MM->document);
+    {
+      int mflags = DS_LVAL (DS_MM->flags);
+      if (mflags & (1 << 6)) {
+        M->type = tgl_message_media_video;
+      } else if (mflags & (1 << 8)) {
+        M->type = tgl_message_media_audio;
+      } else if (mflags & (1 << 7)) {
+        M->type = tgl_message_media_video;
+      } else {
+        M->type = tgl_message_media_document;
+      }
+      if (DS_MM->document) {
+        M->document = tglf_fetch_alloc_document (TLS, DS_MM->document);
+      } else {
+        M->type = tgl_message_media_none;
+      }
     }
     break;
   case CODE_message_media_video_stream:
-    M->type = tgl_message_media_video;
-    if (DS_MM->video) {
-      M->document = tglf_fetch_alloc_document (TLS, DS_MM->video);
-    }
+    M->type = tgl_message_media_unsupported;
     break;
   case CODE_message_media_web_page:
-    M->type = tgl_message_media_webpage;
+    if (DS_MM->webpage) {
+      M->type = tgl_message_media_webpage;
+      M->webpage = tglf_fetch_alloc_webpage (TLS, DS_MM->webpage);
+    } else {
+      M->type = tgl_message_media_unsupported;
+    }
     break;
   case CODE_message_media_venue:
     M->type = tgl_message_media_venue;
@@ -1385,6 +1425,7 @@ void tglf_fetch_message_action_encrypted (struct tgl_state *TLS, struct tgl_mess
 }
 
 void tglf_fetch_message_entity (struct tgl_state *TLS, struct tgl_message_entity *E, struct tl_ds_message_entity *DS_ME) {
+  memset (E, 0, sizeof (*E));
   E->start = DS_LVAL (DS_ME->offset);
   E->length = DS_LVAL (DS_ME->length);
   switch (DS_ME->magic) {
@@ -1423,14 +1464,30 @@ void tglf_fetch_message_entity (struct tgl_state *TLS, struct tgl_message_entity
     E->extra = DS_STR_DUP (DS_ME->url);
     break;
   default:
-    assert (0);
+    E->type = tgl_message_entity_unknown;
+    break;
   }
 }
 
 void tglf_fetch_message_entities (struct tgl_state *TLS, struct tgl_message *M, struct tl_ds_vector *DS){
-  (void)TLS;
-  (void)M;
-  (void)DS;
+  if (!M || !DS || !DS->f1 || !DS->f2) { return; }
+  int n = *DS->f1;
+  if (n <= 0) { return; }
+  if (M->entities && M->entities_num > 0) {
+    int i;
+    for (i = 0; i < M->entities_num; i++) {
+      if (M->entities[i].extra) { tfree_str (M->entities[i].extra); }
+    }
+    tfree (M->entities, M->entities_num * sizeof (struct tgl_message_entity));
+  }
+  M->entities_num = n;
+  M->entities = talloc0 (n * sizeof (struct tgl_message_entity));
+  int i;
+  for (i = 0; i < n; i++) {
+    if (DS->f2[i]) {
+      tglf_fetch_message_entity (TLS, &M->entities[i], DS->f2[i]);
+    }
+  }
 }
 
 struct tgl_message *tglf_fetch_alloc_message (struct tgl_state *TLS, struct tl_ds_message *DS_M, int *new_msg){
@@ -1505,6 +1562,28 @@ struct tgl_message *tglf_fetch_alloc_message (struct tgl_state *TLS, struct tl_d
   if (new_msg) {
     *new_msg = new;
   }
+
+  int reply_id_val = 0;
+  int *reply_id_ptr = 0;
+  if (DS_M->reply_to && DS_M->reply_to->reply_to_msg_id) {
+    reply_id_val = DS_LVAL (DS_M->reply_to->reply_to_msg_id);
+    reply_id_ptr = &reply_id_val;
+  }
+
+  int *fwd_date_ptr = 0;
+  if (has_fwd) {
+    fwd_date_ptr = &fwd_date_val;
+  }
+
+  const char *msg_text = 0;
+  int msg_len = 0;
+  if (DS_M->message && DS_M->message->data) {
+    msg_text = DS_M->message->data;
+    msg_len = DS_M->message->len;
+  }
+
+  struct tl_ds_vector *entities = (struct tl_ds_vector *)DS_M->entities;
+
   if (new) {
     int flags = 0;
     int ds_flags = DS_LVAL (DS_M->flags);
@@ -1537,25 +1616,6 @@ struct tgl_message *tglf_fetch_alloc_message (struct tgl_state *TLS, struct tl_d
       fwd_from_id_val = TGL_MK_USER (0);
     }
 
-    int reply_id_val = 0;
-    int *reply_id_ptr = 0;
-    if (DS_M->reply_to && DS_M->reply_to->reply_to_msg_id) {
-      reply_id_val = DS_LVAL (DS_M->reply_to->reply_to_msg_id);
-      reply_id_ptr = &reply_id_val;
-    }
-
-    int *fwd_date_ptr = 0;
-    if (has_fwd) {
-      fwd_date_ptr = &fwd_date_val;
-    }
-
-    const char *msg_text = 0;
-    int msg_len = 0;
-    if (DS_M->message && DS_M->message->data) {
-      msg_text = DS_M->message->data;
-      msg_len = DS_M->message->len;
-    }
-
     bl_do_edit_message (TLS, &msg_id,
       DS_M->from_id ? &from_id_val : NULL,
       &to_id_val,
@@ -1568,9 +1628,28 @@ struct tgl_message *tglf_fetch_alloc_message (struct tgl_state *TLS, struct tl_d
       DS_M->action,
       reply_id_ptr,
       DS_M->reply_markup,
-      NULL,
+      entities,
       flags | TGLMF_CREATE | TGLMF_CREATED
     );
+  } else {
+    if (msg_text || DS_M->media || entities || reply_id_ptr || DS_M->reply_markup || DS_M->action) {
+      int flags = (M->flags & 0xffff) | TGLMF_CREATED;
+      bl_do_edit_message (TLS, &msg_id,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        DS_M->date,
+        msg_text,
+        msg_len,
+        DS_M->media,
+        DS_M->action,
+        reply_id_ptr,
+        DS_M->reply_markup,
+        entities,
+        flags
+      );
+    }
   }
   return M;
 }
@@ -1956,6 +2035,9 @@ void tgls_free_photo_size (struct tgl_state *TLS, struct tgl_photo_size *S) {
   if (S->data) {
     tfree (S->data, S->size);
   }
+  if (S->file_reference) {
+    tfree (S->file_reference, S->file_reference_len);
+  }
 }
 
 void tgls_free_photo (struct tgl_state *TLS, struct tgl_photo *P) {
@@ -1964,6 +2046,7 @@ void tgls_free_photo (struct tgl_state *TLS, struct tgl_photo *P) {
     return;
   }
   if (P->caption) { tfree_str (P->caption); }
+  if (P->file_reference) { tfree (P->file_reference, P->file_reference_len); }
   if (P->sizes) {
     int i;
     for (i = 0; i < P->sizes_num; i++) {
@@ -1982,6 +2065,7 @@ void tgls_free_document (struct tgl_state *TLS, struct tgl_document *D) {
   }
   if (D->mime_type) { tfree_str (D->mime_type);}
   if (D->caption) {tfree_str (D->caption);}
+  if (D->file_reference) { tfree (D->file_reference, D->file_reference_len); }
   tgls_free_photo_size (TLS, &D->thumb);
 
   TLS->document_tree = tree_delete_document (TLS->document_tree, D);
