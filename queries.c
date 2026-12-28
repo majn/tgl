@@ -61,6 +61,7 @@
 #include "tgl.h"
 #include "tg-mime-types.h"
 #include "mtproto-utils.h"
+#include "srp.h"
 #include "tgl-methods-in.h"
 #include "tgl-queries.h"
 
@@ -383,21 +384,14 @@ int tglq_query_error (struct tgl_state *TLS, long long id) {
       // not found
       break;
     case 401:
-      if (mystreq1 ("SESSION_PASSWORD_NEEDED", error, error_len)) {
+      if (!mystreq1 ("SESSION_PASSWORD_NEEDED", error, error_len)) {
         if (!(TLS->locks & TGL_LOCK_PASSWORD)) {
           TLS->locks |= TGL_LOCK_PASSWORD;
-          /* tgl_do_check_password stub - not implemented for new API */
+          TLS->queries_tree = tree_delete_query (TLS->queries_tree, q);
+          tgl_do_check_password (TLS, resend_query_cb, q);
+          res = 1;
+          error_handled = 1;
         }
-        res = 1;
-        error_handled = 1;
-      } else {
-        // Other 401 errors (unauthorized)
-        if (!(TLS->locks & TGL_LOCK_PASSWORD)) {
-          TLS->locks |= TGL_LOCK_PASSWORD;
-          /* tgl_do_check_password stub - not implemented for new API */
-        }
-        res = 1;
-        error_handled = 1;
       }
       break;
     case 406:
@@ -3134,21 +3128,30 @@ void tgl_do_get_user_info (struct tgl_state *TLS, tgl_peer_id_t id, int offline_
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &user_info_methods, 0, callback, callback_extra);
 }
 
+static void free_detached_query (struct tgl_state *TLS, struct query *q) {
+  tfree (q->data, 4 * q->data_len);
+  TLS->timer_methods->free (q->ev);
+  tfree (q, sizeof (*q));
+}
+
 static void resend_query_cb (struct tgl_state *TLS, void *_q, int success) {
-  assert (success);
+  struct query *q = _q;
+  if (!success) {
+    if (q->callback) {
+      ((void (*)(struct tgl_state *, void *, int, struct tgl_user *))q->callback) (TLS, q->callback_extra, 0, NULL);
+    }
+    free_detached_query (TLS, q);
+    return;
+  }
 
   bl_do_dc_signed (TLS, TLS->DC_working->id);
-
-  struct query *q = _q;
 
   clear_packet ();
   out_int (CODE_users_get_full_user);
   out_int (CODE_input_user_self);
   tglq_send_query (TLS, q->DC, packet_ptr - packet_buffer, packet_buffer, &user_info_methods, 0, q->callback, q->callback_extra);
 
-  tfree (q->data, 4 * q->data_len);
-  TLS->timer_methods->free (q->ev);
-  tfree (q, sizeof (*q));
+  free_detached_query (TLS, q);
 }
 /* }}} */
 
@@ -5595,8 +5598,181 @@ void tgl_do_send_broadcast (struct tgl_state *TLS, int num, tgl_peer_id_t peer_i
   }
 }
 
-void tgl_do_check_password (struct tgl_state *TLS, void (*callback)(struct tgl_state *TLS, void *extra, int success), void *callback_extra) {
-  /* Password check API fundamentally changed in layer 224 - stubbed */
-  vlogprintf (E_WARNING, "check_password: API changed, not implemented\n");
-  TLS->locks &= ~TGL_LOCK_PASSWORD;
+/* {{{ check password */
+struct check_password_extra {
+  char *salt1;
+  int salt1_len;
+  char *salt2;
+  int salt2_len;
+  int g;
+  char *p;
+  int p_len;
+  char *B;
+  int B_len;
+  long long srp_id;
+  void (*callback)(struct tgl_state *TLS, void *extra, int success);
+  void *callback_extra;
+};
+
+static struct query_methods check_password_methods;
+static struct query_methods check_get_password_methods;
+
+static void check_password_free_extra (struct check_password_extra *E) {
+  if (!E) { return; }
+  if (E->salt1) { tfree (E->salt1, E->salt1_len); }
+  if (E->salt2) { tfree (E->salt2, E->salt2_len); }
+  if (E->p) { tfree (E->p, E->p_len); }
+  if (E->B) { tfree (E->B, E->B_len); }
+  tfree (E, sizeof (*E));
 }
+
+static void check_password_pwd_got (struct tgl_state *TLS, const char *pwd[], void *_T) {
+  struct check_password_extra *E = _T;
+  const char *password = pwd && pwd[0] ? pwd[0] : "";
+
+  if (password[0]) {
+    unsigned char A[256], M1[32];
+    struct tgl_srp_params params = {
+      .salt1 = (const unsigned char *)E->salt1,
+      .salt1_len = E->salt1_len,
+      .salt2 = (const unsigned char *)E->salt2,
+      .salt2_len = E->salt2_len,
+      .g = E->g,
+      .p = (const unsigned char *)E->p,
+      .p_len = E->p_len,
+      .B = (const unsigned char *)E->B,
+      .B_len = E->B_len
+    };
+    if (tgl_srp_compute_proof (TLS, &params, password, A, M1) < 0) {
+      void (*callback)(struct tgl_state *, void *, int) = E->callback;
+      void *callback_extra = E->callback_extra;
+      check_password_free_extra (E);
+      TLS->locks &= ~TGL_LOCK_PASSWORD;
+      tgl_set_query_error (TLS, EPROTO, "SRP password check failed");
+      if (callback) { callback (TLS, callback_extra, 0); }
+      return;
+    }
+    clear_packet ();
+    out_int (CODE_auth_check_password);
+    out_int (CODE_input_check_password_s_r_p);
+    out_long (E->srp_id);
+    out_cstring ((const char *)A, sizeof (A));
+    out_cstring ((const char *)M1, sizeof (M1));
+    memset (A, 0, sizeof (A));
+    memset (M1, 0, sizeof (M1));
+  } else {
+    clear_packet ();
+    out_int (CODE_auth_check_password);
+    out_int (CODE_input_check_password_empty);
+  }
+
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &check_password_methods, 0, E->callback, E->callback_extra);
+  check_password_free_extra (E);
+}
+
+static int check_password_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
+  (void)D;
+  TLS->locks &= ~TGL_LOCK_PASSWORD;
+  if (q->callback) {
+    ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 1);
+  }
+  return 0;
+}
+
+static int check_password_on_error (struct tgl_state *TLS, struct query *q, int error_code, int error_len, const char *error) {
+  if (error_code == 400) {
+    vlogprintf (E_ERROR, "bad password: %.*s\n", error_len, error);
+    tgl_do_check_password (TLS, q->callback, q->callback_extra);
+    return 0;
+  }
+  TLS->locks &= ~TGL_LOCK_PASSWORD;
+  tgl_set_query_error (TLS, EPROTO, "RPC_CALL_FAIL %d: %.*s", error_code, error_len, error);
+  if (q->callback) {
+    ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
+  }
+  return 0;
+}
+
+static int check_get_password_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
+  struct tl_ds_account_password *DS_AP = D;
+  if (!DS_AP) {
+    TLS->locks &= ~TGL_LOCK_PASSWORD;
+    tgl_set_query_error (TLS, EPROTO, "Invalid account.password response");
+    if (q->callback) {
+      ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
+    }
+    return 0;
+  }
+
+  struct tl_ds_password_kdf_algo *algo = DS_AP->current_algo;
+  if (!algo) {
+    clear_packet ();
+    out_int (CODE_auth_check_password);
+    out_int (CODE_input_check_password_empty);
+    tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &check_password_methods, 0, q->callback, q->callback_extra);
+    return 0;
+  }
+
+  if (algo->magic != CODE_password_kdf_algo_s_h_a256_s_h_a256_p_b_k_d_f2_h_m_a_c_s_h_a512iter100000_s_h_a256_mod_pow ||
+      !algo->salt1 || !algo->salt2 || !algo->p || !algo->g || !DS_AP->srp_B || !DS_AP->srp_id) {
+    TLS->locks &= ~TGL_LOCK_PASSWORD;
+    tgl_set_query_error (TLS, EPROTO, "Unsupported or invalid password KDF algorithm");
+    if (q->callback) {
+      ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
+    }
+    return 0;
+  }
+
+  struct check_password_extra *E = talloc0 (sizeof (*E));
+  E->salt1_len = algo->salt1->len;
+  E->salt1 = tmemdup (algo->salt1->data, E->salt1_len);
+  E->salt2_len = algo->salt2->len;
+  E->salt2 = tmemdup (algo->salt2->data, E->salt2_len);
+  E->g = DS_LVAL (algo->g);
+  E->p_len = algo->p->len;
+  E->p = tmemdup (algo->p->data, E->p_len);
+  E->B_len = DS_AP->srp_B->len;
+  E->B = tmemdup (DS_AP->srp_B->data, E->B_len);
+  E->srp_id = DS_LVAL (DS_AP->srp_id);
+  E->callback = (void (*)(struct tgl_state *, void *, int))q->callback;
+  E->callback_extra = q->callback_extra;
+
+  static char s[512];
+  int hint_len = DS_AP->hint ? DS_AP->hint->len : 0;
+  const char *hint = DS_AP->hint ? DS_AP->hint->data : "";
+  if (hint_len > 100) { hint_len = 100; }
+  snprintf (s, sizeof (s), "type password (hint %.*s): ", hint_len, hint);
+  TLS->callback.get_values (TLS, tgl_cur_password, s, 1, check_password_pwd_got, E);
+  return 0;
+}
+
+static int check_get_password_on_error (struct tgl_state *TLS, struct query *q, int error_code, int error_len, const char *error) {
+  TLS->locks &= ~TGL_LOCK_PASSWORD;
+  tgl_set_query_error (TLS, EPROTO, "RPC_CALL_FAIL %d: %.*s", error_code, error_len, error);
+  if (q->callback) {
+    ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 0);
+  }
+  return 0;
+}
+
+static struct query_methods check_password_methods = {
+  .on_answer = check_password_on_answer,
+  .on_error = check_password_on_error,
+  .type = TYPE_TO_PARAM(auth_authorization),
+  .name = "check password"
+};
+
+static struct query_methods check_get_password_methods = {
+  .on_answer = check_get_password_on_answer,
+  .on_error = check_get_password_on_error,
+  .type = TYPE_TO_PARAM(account_password),
+  .name = "get password"
+};
+
+void tgl_do_check_password (struct tgl_state *TLS, void (*callback)(struct tgl_state *TLS, void *extra, int success), void *callback_extra) {
+  TLS->locks |= TGL_LOCK_PASSWORD;
+  clear_packet ();
+  out_int (CODE_account_get_password);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &check_get_password_methods, NULL, callback, callback_extra);
+}
+/* }}} */

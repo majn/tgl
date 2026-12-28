@@ -92,6 +92,20 @@ void TGLC_bn_sub (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b) {
   assert (res);
 }
 
+void TGLC_bn_add (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b) {
+  int res = BN_add (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b));
+  assert (res);
+}
+
+void TGLC_bn_mul (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b, TGLC_bn_ctx *ctx) {
+  int res = BN_mul (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b), unwrap_bn_ctx (ctx));
+  assert (res);
+}
+
+int TGLC_bn_mod_mul (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b, const TGLC_bn *m, TGLC_bn_ctx *ctx) {
+  return BN_mod_mul (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b), unwrap_bn (m), unwrap_bn_ctx (ctx));
+}
+
 int TGLC_bn_div (TGLC_bn *dv, TGLC_bn *rem, const TGLC_bn *a, const TGLC_bn *d, TGLC_bn_ctx *ctx) {
   return BN_div (unwrap_bn (dv), unwrap_bn (rem), unwrap_bn (a), unwrap_bn (d), unwrap_bn_ctx (ctx));
 }

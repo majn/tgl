@@ -131,6 +131,21 @@ void TGLC_bn_sub (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b) {
   gcry_mpi_sub (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b));
 }
 
+void TGLC_bn_add (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b) {
+  gcry_mpi_add (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b));
+}
+
+void TGLC_bn_mul (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b, TGLC_bn_ctx *ctx) {
+  (void) ctx;
+  gcry_mpi_mul (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b));
+}
+
+int TGLC_bn_mod_mul (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b, const TGLC_bn *m, TGLC_bn_ctx *ctx) {
+  (void) ctx;
+  gcry_mpi_mulm (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b), unwrap_bn (m));
+  return 1;
+}
+
 int TGLC_bn_div (TGLC_bn *dv, TGLC_bn *rem, const TGLC_bn *a, const TGLC_bn *d, TGLC_bn_ctx *ctx) {
   (void) ctx;
   gcry_mpi_div (unwrap_bn (dv), unwrap_bn (rem), unwrap_bn (a), unwrap_bn (d), 0);
