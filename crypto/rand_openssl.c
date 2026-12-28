@@ -35,7 +35,7 @@ int TGLC_rand_bytes (unsigned char *buf, int num) {
 }
 
 int TGLC_rand_pseudo_bytes (unsigned char *buf, int num) {
-  return RAND_pseudo_bytes (buf, num);
+  return RAND_bytes (buf, num);
 }
 
 #endif

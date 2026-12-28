@@ -57,7 +57,14 @@ int TGLC_bn_cmp (const TGLC_bn *a, const TGLC_bn *b) {
 }
 
 int TGLC_bn_is_prime (const TGLC_bn *a, int checks, void (*callback) (int, int, void *), TGLC_bn_ctx *ctx, void *cb_arg) {
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(LIBRESSL_VERSION_NUMBER)
+  (void)checks;
+  (void)callback;
+  (void)cb_arg;
+  return BN_check_prime (unwrap_bn (a), unwrap_bn_ctx (ctx), NULL);
+#else
   return BN_is_prime (unwrap_bn (a), checks, callback, unwrap_bn_ctx (ctx), cb_arg);
+#endif
 }
 
 int TGLC_bn_bn2bin (const TGLC_bn *a, unsigned char *to) {

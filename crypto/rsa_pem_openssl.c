@@ -79,9 +79,22 @@ TGLC_WRAPPER_ASSOC(bn,BIGNUM)
 
 TGLC_rsa *TGLC_rsa_new (unsigned long e, int n_bytes, const unsigned char *n) {
   RSA *ret = RSA_new ();
-  TGLC_bn* e_tglcbn = TGLC_bn_new ();
-  TGLC_bn_set_word (e_tglcbn, e);
-  RSA_set0_key(ret, unwrap_bn (TGLC_bn_bin2bn (n, n_bytes, NULL)), unwrap_bn(e_tglcbn), NULL); 
+  if (!ret) { return NULL; }
+  BIGNUM *n_bn = unwrap_bn (TGLC_bn_bin2bn (n, n_bytes, NULL));
+  BIGNUM *e_bn = unwrap_bn (TGLC_bn_new ());
+  if (!n_bn || !e_bn) {
+    BN_free (n_bn);
+    BN_free (e_bn);
+    RSA_free (ret);
+    return NULL;
+  }
+  TGLC_bn_set_word (wrap_bn (e_bn), e);
+  if (!RSA_set0_key (ret, n_bn, e_bn, NULL)) {
+    BN_free (n_bn);
+    BN_free (e_bn);
+    RSA_free (ret);
+    return NULL;
+  }
   return wrap_rsa (ret);
 }
 
