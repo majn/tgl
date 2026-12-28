@@ -66,14 +66,32 @@ EXTF_OBJECTS=""
 
 AC_ARG_ENABLE([openssl],
   [AS_HELP_STRING([--disable-openssl],
-    [disable OpenSSL and link against libgcrypt instead])],
-  [AS_IF([test "x$enableval" = "xno"],
-    [AC_DEFINE([TGL_AVOID_OPENSSL], [1],
-       [avoid OpenSSL entirely, use libgcrypt instead (this can't read *.pub files, though.)])
-     AC_CHECK_LIB([gcrypt], [gcry_mpi_snatch], [],
-       [AC_MSG_ERROR([Need libgcrypt >= 1.60])])],
-    [TGL_CHECK_OPENSSL(, [AC_MSG_ERROR([No openssl found.])])])],
-  [TGL_CHECK_OPENSSL(, [AC_MSG_ERROR([No openssl found. With --disable-openssl, libtgl will use libgcrypt instead.])])])
+    [disable OpenSSL (use CommonCrypto on macOS, libgcrypt elsewhere)])],
+  [enable_openssl=$enableval],
+  [enable_openssl=yes])
+
+tgl_have_commoncrypto=no
+AC_CHECK_HEADER([CommonCrypto/CommonCrypto.h],
+  [AC_MSG_CHECKING([whether CommonCrypto links])
+   AC_LINK_IFELSE(
+     [AC_LANG_PROGRAM([#include <CommonCrypto/CommonDigest.h>],
+        [unsigned char *md = (unsigned char *) 0; (void) md; CC_SHA256((const void *) "", 0, md);])],
+     [tgl_have_commoncrypto=yes], [tgl_have_commoncrypto=no])
+   AC_MSG_RESULT([$tgl_have_commoncrypto])],
+  [], [#include <stddef.h>])
+
+AS_IF([test "x$enable_openssl" = "xno"],
+  [AS_IF([test "x$tgl_have_commoncrypto" = "xyes"],
+     [AC_DEFINE([TGL_USE_COMMONCRYPTO], [1],
+        [use Apple CommonCrypto crypto backend])],
+     [AC_DEFINE([TGL_AVOID_OPENSSL], [1],
+        [avoid OpenSSL entirely, use libgcrypt instead (this can't read *.pub files, though.)])
+      AC_CHECK_LIB([gcrypt], [gcry_mpi_snatch], [],
+        [AC_MSG_ERROR([Need libgcrypt >= 1.60])])])],
+  [AS_IF([test "x$tgl_have_commoncrypto" = "xyes" && test "${with_openssl+set}" != set],
+     [AC_DEFINE([TGL_USE_COMMONCRYPTO], [1],
+        [use Apple CommonCrypto crypto backend])],
+     [TGL_CHECK_OPENSSL(, [AC_MSG_ERROR([No openssl found. With --disable-openssl, libtgl will use CommonCrypto on macOS or libgcrypt elsewhere.])])])])
 
 AC_CHECK_HEADER([zlib.h], [], [AC_MSG_ERROR([No zlib found])],
   [#include <stddef.h>])

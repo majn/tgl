@@ -18,7 +18,7 @@
 
 #include "config.h"
 
-#ifndef TGL_AVOID_OPENSSL
+#if !defined(TGL_AVOID_OPENSSL) && !defined(TGL_USE_COMMONCRYPTO)
 
 #include <assert.h>
 #include <openssl/evp.h>

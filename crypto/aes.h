@@ -27,7 +27,7 @@
 
 typedef struct TGLC_aes_key {
   char _dummy[
-#ifdef TGL_AVOID_OPENSSL
+#if defined(TGL_AVOID_OPENSSL) || defined(TGL_USE_COMMONCRYPTO)
               32
 #else
               244

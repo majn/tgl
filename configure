@@ -1284,7 +1284,8 @@ Optional Features:
   --disable-option-checking  ignore unrecognized --enable/--with options
   --disable-FEATURE       do not include FEATURE (same as --enable-FEATURE=no)
   --enable-FEATURE[=ARG]  include FEATURE [ARG=yes]
-  --disable-openssl       disable OpenSSL and link against libgcrypt instead
+  --disable-openssl       disable OpenSSL (use CommonCrypto on macOS,
+                          libgcrypt elsewhere)
   --enable-extf           enable extended queries system (disabled by default)
   --enable-libevent       include libevent-based net and timers
   --enable-valgrind       add fixes for correct valgrind work
@@ -3599,12 +3600,57 @@ EXTF_OBJECTS=""
 # Check whether --enable-openssl was given.
 if test ${enable_openssl+y}
 then :
-  enableval=$enable_openssl; if test "x$enableval" = "xno"
+  enableval=$enable_openssl; enable_openssl=$enableval
+else case e in #(
+  e) enable_openssl=yes ;;
+esac
+fi
+
+
+tgl_have_commoncrypto=no
+ac_fn_c_check_header_compile "$LINENO" "CommonCrypto/CommonCrypto.h" "ac_cv_header_CommonCrypto_CommonCrypto_h" "#include <stddef.h>
+"
+if test "x$ac_cv_header_CommonCrypto_CommonCrypto_h" = xyes
+then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking whether CommonCrypto links" >&5
+printf %s "checking whether CommonCrypto links... " >&6; }
+   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+#include <CommonCrypto/CommonDigest.h>
+int
+main (void)
+{
+unsigned char *md = (unsigned char *) 0; (void) md; CC_SHA256((const void *) "", 0, md);
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  tgl_have_commoncrypto=yes
+else case e in #(
+  e) tgl_have_commoncrypto=no ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+   { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $tgl_have_commoncrypto" >&5
+printf '%s\n' "$tgl_have_commoncrypto" >&6; }
+fi
+
+
+if test "x$enable_openssl" = "xno"
+then :
+  if test "x$tgl_have_commoncrypto" = "xyes"
 then :
 
+printf '%s\n' "#define TGL_USE_COMMONCRYPTO 1" >>confdefs.h
+
+else case e in #(
+  e)
 printf '%s\n' "#define TGL_AVOID_OPENSSL 1" >>confdefs.h
 
-     { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for gcry_mpi_snatch in -lgcrypt" >&5
+      { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for gcry_mpi_snatch in -lgcrypt" >&5
 printf %s "checking for gcry_mpi_snatch in -lgcrypt... " >&6; }
 if test ${ac_cv_lib_gcrypt_gcry_mpi_snatch+y}
 then :
@@ -3657,6 +3703,14 @@ else case e in #(
   e) as_fn_error $? "Need libgcrypt >= 1.60" "$LINENO" 5 ;;
 esac
 fi
+ ;;
+esac
+fi
+else case e in #(
+  e) if test "x$tgl_have_commoncrypto" = "xyes" && test "${with_openssl+set}" != set
+then :
+
+printf '%s\n' "#define TGL_USE_COMMONCRYPTO 1" >>confdefs.h
 
 else case e in #(
   e)
@@ -3845,7 +3899,7 @@ printf '%s\n' "yes" >&6; }
 else case e in #(
   e) { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
 printf '%s\n' "no" >&6; }
-     as_fn_error $? "No openssl found." "$LINENO" 5 ;;
+     as_fn_error $? "No openssl found. With --disable-openssl, libtgl will use CommonCrypto on macOS or libgcrypt elsewhere." "$LINENO" 5 ;;
 esac
 fi
 rm -f core conftest.err conftest.$ac_objext conftest.beam \
@@ -3859,210 +3913,9 @@ rm -f core conftest.err conftest.$ac_objext conftest.beam \
 
  ;;
 esac
-fi
-else case e in #(
-  e)
-  OPENSSL_INCLUDES= OPENSSL_LIBS= OPENSSL_LDFLAGS=
-
-  tgl_pkg_config_user=no
-  if test "${PKG_CONFIG+set}" = set && test -n "$PKG_CONFIG"
-then :
-  tgl_pkg_config_user=yes
-fi
-
-# Check whether --with-openssl was given.
-if test ${with_openssl+y}
-then :
-  withval=$with_openssl; case $withval in #(
-  no|n) :
-    as_fn_error $? "use --disable-openssl to build without OpenSSL" "$LINENO" 5 ;; #(
-  ""|yes|y|ye) :
-    as_fn_error $? "Invalid --with-openssl value; use --with-openssl=DIR" "$LINENO" 5 ;; #(
-  *) :
-    if test ! -f "$withval/include/openssl/ssl.h"
-then :
-  as_fn_error $? "OpenSSL headers not found in $withval/include" "$LINENO" 5
-fi
-        OPENSSL_INCLUDES="-I$withval/include"
-        OPENSSL_LDFLAGS="-L$withval/lib"
-        if test -d "$withval/lib64"
-then :
-  OPENSSL_LDFLAGS="-L$withval/lib64 $OPENSSL_LDFLAGS"
-fi
-        OPENSSL_LIBS="-lssl -lcrypto" ;;
-esac
-else case e in #(
-  e) if test -z "$PKG_CONFIG"
-then :
-  if test -n "$ac_tool_prefix"; then
-  # Extract the first word of "${ac_tool_prefix}pkg-config", so it can be a program name with args.
-set dummy ${ac_tool_prefix}pkg-config; ac_word=$2
-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for $ac_word" >&5
-printf %s "checking for $ac_word... " >&6; }
-if test ${ac_cv_path_PKG_CONFIG+y}
-then :
-  printf %s "(cached) " >&6
-else case e in #(
-  e) case $PKG_CONFIG in
-  [\\/]* | ?:[\\/]*)
-  ac_cv_path_PKG_CONFIG="$PKG_CONFIG" # Let the user override the test with a path.
-  ;;
-  *)
-  as_save_IFS=$IFS; IFS=$PATH_SEPARATOR
-for as_dir in $PATH
-do
-  IFS=$as_save_IFS
-  case $as_dir in #(((
-    '') as_dir=./ ;;
-    */) ;;
-    *) as_dir=$as_dir/ ;;
-  esac
-    for ac_exec_ext in '' $ac_executable_extensions; do
-  if as_fn_executable_p "$as_dir$ac_word$ac_exec_ext"; then
-    ac_cv_path_PKG_CONFIG="$as_dir$ac_word$ac_exec_ext"
-    printf '%s\n' "$as_me:${as_lineno-$LINENO}: found $as_dir$ac_word$ac_exec_ext" >&5
-    break 2
-  fi
-done
-  done
-IFS=$as_save_IFS
-
-  ;;
-esac ;;
-esac
-fi
-PKG_CONFIG=$ac_cv_path_PKG_CONFIG
-if test -n "$PKG_CONFIG"; then
-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $PKG_CONFIG" >&5
-printf '%s\n' "$PKG_CONFIG" >&6; }
-else
-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
-printf '%s\n' "no" >&6; }
-fi
-
-
-fi
-if test -z "$ac_cv_path_PKG_CONFIG"; then
-  ac_pt_PKG_CONFIG=$PKG_CONFIG
-  # Extract the first word of "pkg-config", so it can be a program name with args.
-set dummy pkg-config; ac_word=$2
-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for $ac_word" >&5
-printf %s "checking for $ac_word... " >&6; }
-if test ${ac_cv_path_ac_pt_PKG_CONFIG+y}
-then :
-  printf %s "(cached) " >&6
-else case e in #(
-  e) case $ac_pt_PKG_CONFIG in
-  [\\/]* | ?:[\\/]*)
-  ac_cv_path_ac_pt_PKG_CONFIG="$ac_pt_PKG_CONFIG" # Let the user override the test with a path.
-  ;;
-  *)
-  as_save_IFS=$IFS; IFS=$PATH_SEPARATOR
-for as_dir in $PATH
-do
-  IFS=$as_save_IFS
-  case $as_dir in #(((
-    '') as_dir=./ ;;
-    */) ;;
-    *) as_dir=$as_dir/ ;;
-  esac
-    for ac_exec_ext in '' $ac_executable_extensions; do
-  if as_fn_executable_p "$as_dir$ac_word$ac_exec_ext"; then
-    ac_cv_path_ac_pt_PKG_CONFIG="$as_dir$ac_word$ac_exec_ext"
-    printf '%s\n' "$as_me:${as_lineno-$LINENO}: found $as_dir$ac_word$ac_exec_ext" >&5
-    break 2
-  fi
-done
-  done
-IFS=$as_save_IFS
-
-  ;;
-esac ;;
-esac
-fi
-ac_pt_PKG_CONFIG=$ac_cv_path_ac_pt_PKG_CONFIG
-if test -n "$ac_pt_PKG_CONFIG"; then
-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $ac_pt_PKG_CONFIG" >&5
-printf '%s\n' "$ac_pt_PKG_CONFIG" >&6; }
-else
-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
-printf '%s\n' "no" >&6; }
-fi
-
-  if test "x$ac_pt_PKG_CONFIG" = x; then
-    PKG_CONFIG=""
-  else
-    case $cross_compiling:$ac_tool_warned in
-yes:)
-{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: WARNING: using cross tools not prefixed with host triplet" >&5
-printf '%s\n' "$as_me: WARNING: using cross tools not prefixed with host triplet" >&2;}
-ac_tool_warned=yes ;;
-esac
-    PKG_CONFIG=$ac_pt_PKG_CONFIG
-  fi
-else
-  PKG_CONFIG="$ac_cv_path_PKG_CONFIG"
-fi
-
-fi
-     if test -n "$PKG_CONFIG" &&
-            { test "$cross_compiling" != yes ||
-              test -n "$PKG_CONFIG_SYSROOT_DIR" ||
-              test -n "$PKG_CONFIG_LIBDIR" ||
-              test "$tgl_pkg_config_user" = yes; } &&
-            $PKG_CONFIG --exists openssl >/dev/null 2>&1
-then :
-  OPENSSL_INCLUDES=`$PKG_CONFIG openssl --cflags-only-I`
-        OPENSSL_LDFLAGS=`$PKG_CONFIG openssl --libs-only-L`
-        OPENSSL_LIBS=`$PKG_CONFIG openssl --libs-only-l`
 fi ;;
 esac
 fi
-
-
-  save_CPPFLAGS=$CPPFLAGS
-  save_LDFLAGS=$LDFLAGS
-  save_LIBS=$LIBS
-  CPPFLAGS="$OPENSSL_INCLUDES $CPPFLAGS"
-  LDFLAGS="$OPENSSL_LDFLAGS $LDFLAGS"
-  LIBS="$OPENSSL_LIBS $LIBS"
-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for OpenSSL" >&5
-printf %s "checking for OpenSSL... " >&6; }
-  cat confdefs.h - <<_ACEOF >conftest.$ac_ext
-/* end confdefs.h.  */
-#include <openssl/ssl.h>
-int
-main (void)
-{
-SSL_new(NULL)
-  ;
-  return 0;
-}
-_ACEOF
-if ac_fn_c_try_link "$LINENO"
-then :
-  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: yes" >&5
-printf '%s\n' "yes" >&6; }
-
-else case e in #(
-  e) { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
-printf '%s\n' "no" >&6; }
-     as_fn_error $? "No openssl found. With --disable-openssl, libtgl will use libgcrypt instead." "$LINENO" 5 ;;
-esac
-fi
-rm -f core conftest.err conftest.$ac_objext conftest.beam \
-    conftest$ac_exeext conftest.$ac_ext
-  CPPFLAGS=$save_CPPFLAGS
-  LDFLAGS=$save_LDFLAGS
-  LIBS=$save_LIBS
-
-
-
-
- ;;
-esac
-fi
-
 
 ac_fn_c_check_header_compile "$LINENO" "zlib.h" "ac_cv_header_zlib_h" "#include <stddef.h>
 "

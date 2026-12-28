@@ -37,5 +37,8 @@
    though.) */
 #undef TGL_AVOID_OPENSSL
 
+/* use Apple CommonCrypto crypto backend */
+#undef TGL_USE_COMMONCRYPTO
+
 /* fixed for correct valgrind work */
 #undef VALGRIND_FIXES

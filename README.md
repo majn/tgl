@@ -29,8 +29,9 @@ library can authenticate and talk to Telegram again:
 - Current API schema (`scheme.tl` is layer 240, `invokeWithLayer(240)`).
 - MTProto transports: abridged, intermediate, padded intermediate, full,
   and obfuscated variants of abridged/intermediate/padded intermediate.
-- OpenSSL 3 compatibility (with the existing gcrypt alternative kept for
-  builds that want it).
+- OpenSSL 3 compatibility, gcrypt alternative, and native Apple
+  CommonCrypto/CoreCrypto backend on macOS (system only, no third-party crypto
+  dependencies; uses Apple's private CoreCrypto library).
 - Hand-written query, media, update and download paths re-audited for
   layer 240 field layouts and file references.
 
@@ -85,8 +86,8 @@ Verified against current Telegram servers:
 - The optional libevent adapter (`tgl-net.c`) has not been updated to the
   new transport/packet-send path; current live testing uses the custom
   net/timer callbacks.
-- OS-native crypto backends (CommonCrypto/CNG) were not added; OpenSSL or
-  gcrypt is used.
+- Windows CNG backend is not implemented; macOS uses CommonCrypto
+  automatically.
 
 ## Current versions
 
@@ -104,6 +105,14 @@ MTProto documentation: https://core.telegram.org/mtproto
 Clone this GitHub repository with `--recursive` parameter to clone submodules.
 
      git clone --recursive https://github.com/SpectrumIM/tgl.git && cd tgl
+
+#### macOS
+
+No third-party crypto libraries are needed: configure automatically uses the
+system CommonCrypto and private CoreCrypto libraries plus system zlib.
+
+     ./configure
+     make
 
 #### Linux and BSDs
 
