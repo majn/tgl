@@ -1146,6 +1146,7 @@ void tgl_do_send_msg (struct tgl_state *TLS, struct tgl_message *M, void (*callb
           out_int (CODE_keyboard_button);
           out_int (0);
           out_string (M->reply_markup->buttons[j + M->reply_markup->row_start[i]]);
+          out_int (CODE_button_type_default);
         }
       }
     } else {
@@ -2462,6 +2463,25 @@ static struct query_methods send_msgs_methods = {
   .name = "forward messages"
 };
 
+static int chat_invite_join_result_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
+  struct tl_ds_messages_chat_invite_join_result *DS_CIJR = D;
+  if (DS_CIJR && DS_CIJR->magic == CODE_messages_chat_invite_join_result_ok && DS_CIJR->updates) {
+    tglu_work_any_updates (TLS, 1, DS_CIJR->updates, NULL);
+    tglu_work_any_updates (TLS, 0, DS_CIJR->updates, NULL);
+  }
+  if (q->callback) {
+    ((void (*)(struct tgl_state *, void *, int))q->callback)(TLS, q->callback_extra, 1);
+  }
+  return 0;
+}
+
+static struct query_methods chat_invite_join_result_methods = {
+  .on_answer = chat_invite_join_result_on_answer,
+  .on_error = q_void_on_error,
+  .type = TYPE_TO_PARAM(messages_chat_invite_join_result),
+  .name = "join chat"
+};
+
 void tgl_do_forward_messages (struct tgl_state *TLS, tgl_peer_id_t id, int n, const tgl_message_id_t *_ids[], unsigned long long flags, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, int count, struct tgl_message *ML[]), void *callback_extra) {
   if (tgl_get_peer_type (id) == TGL_PEER_ENCR_CHAT) {
     tgl_set_query_error (TLS, EINVAL, "can not forward messages to secret chats");
@@ -2846,11 +2866,12 @@ void tgl_do_rename_channel (struct tgl_state *TLS, tgl_peer_id_t id, const char 
 void tgl_do_join_channel (struct tgl_state *TLS, tgl_peer_id_t id, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   clear_packet ();
   out_int (CODE_channels_join_channel);
+  out_int (0); /* flags */
   assert (tgl_get_peer_type (id) == TGL_PEER_CHANNEL);
   out_int (CODE_input_channel);
   out_long (tgl_get_peer_id (id));
   out_long (id.access_hash);
-  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &chat_invite_join_result_methods, 0, callback, callback_extra);
 }
 /* }}} */
 
@@ -4819,7 +4840,7 @@ void tgl_do_import_chat_link (struct tgl_state *TLS, const char *link, int len, 
   out_int (CODE_messages_import_chat_invite);
   out_cstring (l, len - (l - link));
 
-  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &chat_invite_join_result_methods, 0, callback, callback_extra);
 }
 
 /* }}} */
