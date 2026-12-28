@@ -621,7 +621,7 @@ typedef struct tgl_message_reply_markup {
 
 typedef struct tgl_message_id {
   unsigned peer_type;
-  unsigned peer_id;
+  long long peer_id;
   long long id;
   long long access_hash;
 } tgl_message_id_t;
