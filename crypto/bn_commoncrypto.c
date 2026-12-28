@@ -129,12 +129,17 @@ int TGLC_bn_bn2bin (const TGLC_bn *a, unsigned char *to) {
 }
 
 TGLC_bn *TGLC_bn_bin2bn (const unsigned char *s, int len, TGLC_bn *ret) {
-  if (!ret) { ret = TGLC_bn_new (); }
-  if (!ret) { return NULL; }
+  int allocated = 0;
+  if (!ret) {
+    ret = TGLC_bn_new ();
+    if (!ret) { return NULL; }
+    allocated = 1;
+  }
   memset (ret->d, 0, sizeof (ret->d));
   ret->neg = 0;
   if (len > 0) {
     if (ccn_read_uint (BN_UNITS, ret->d, (size_t) len, s) != 0) {
+      if (allocated) { TGLC_bn_free (ret); }
       return NULL;
     }
   }

@@ -128,6 +128,13 @@ ${AUTO}/constants.h: ${AUTO}/scheme2.tl ${srcdir}/gen_constants_h.awk
 ${EXE}/dump-tl-file: ${OBJ}/auto/auto.o ${TLD_OBJECTS}
 	$(AM_V_LD)${CC} ${OBJ}/auto/auto.o ${TLD_OBJECTS} ${LINK_FLAGS} -o $@
 
+.PHONY: check
+check: ${EXE}/crypto-test
+	$(AM_V_at)${EXE}/crypto-test
+
+${EXE}/crypto-test: ${srcdir}/tests/crypto_test.c ${LIB}/libtgl.a | create_dirs
+	$(AM_V_LD)${CC} ${INCLUDE} ${COMPILE_FLAGS} ${srcdir}/tests/crypto_test.c ${LIB}/libtgl.a ${LDFLAGS} -o $@ ${EXTRA_LIBS}
+
 clean:
 	$(AM_V_at)rm -rf ${DIR_LIST}
 
