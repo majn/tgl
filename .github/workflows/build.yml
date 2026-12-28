@@ -8,19 +8,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        cc: [gcc, clang]
+        include:
+          - runner: ubuntu-24.04
+            cc: gcc
+            crypto: openssl
+          - runner: ubuntu-24.04
+            cc: clang
+            crypto: openssl
+          - runner: ubuntu-24.04-arm
+            cc: gcc
+            crypto: openssl
+          - runner: ubuntu-24.04-arm
+            cc: clang
+            crypto: openssl
+          - runner: ubuntu-24.04
+            cc: gcc
+            crypto: gcrypt
+          - runner: ubuntu-24.04-arm
+            cc: gcc
+            crypto: gcrypt
+          - runner: macos-26
+            cc: clang
+            crypto: commoncrypto
+          - runner: macos-26-intel
+            cc: clang
+            crypto: commoncrypto
     env:
       CC: ${{ matrix.cc }}
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev zlib1g-dev pkg-config
+          sudo apt-get install -y libssl-dev libgcrypt20-dev zlib1g-dev pkg-config
       - name: Configure
-        run: ./configure
+        run: |
+          if [ "${{ matrix.crypto }}" = "gcrypt" ]; then
+            ./configure --disable-openssl
+          else
+            ./configure
+          fi
       - name: Build
-        run: make -j"$(nproc)"
+        run: make -j"$(getconf _NPROCESSORS_ONLN)"
       - name: Test
         run: make check

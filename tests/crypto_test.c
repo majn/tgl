@@ -320,6 +320,13 @@ static void test_rand (void) {
 }
 
 int main (void) {
+#if defined(TGL_USE_COMMONCRYPTO)
+  printf ("crypto backend: CommonCrypto/CoreCrypto\n");
+#elif defined(TGL_AVOID_OPENSSL)
+  printf ("crypto backend: libgcrypt\n");
+#else
+  printf ("crypto backend: OpenSSL\n");
+#endif
   test_hashes ();
   test_aes ();
   test_bn ();
