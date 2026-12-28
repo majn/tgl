@@ -3824,6 +3824,8 @@ fi
   CPPFLAGS="$OPENSSL_INCLUDES $CPPFLAGS"
   LDFLAGS="$OPENSSL_LDFLAGS $LDFLAGS"
   LIBS="$OPENSSL_LIBS $LIBS"
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for OpenSSL" >&5
+printf %s "checking for OpenSSL... " >&6; }
   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 /* end confdefs.h.  */
 #include <openssl/ssl.h>
@@ -3837,9 +3839,13 @@ SSL_new(NULL)
 _ACEOF
 if ac_fn_c_try_link "$LINENO"
 then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf '%s\n' "yes" >&6; }
 
 else case e in #(
-  e) as_fn_error $? "No openssl found." "$LINENO" 5 ;;
+  e) { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf '%s\n' "no" >&6; }
+     as_fn_error $? "No openssl found." "$LINENO" 5 ;;
 esac
 fi
 rm -f core conftest.err conftest.$ac_objext conftest.beam \
@@ -4020,6 +4026,8 @@ fi
   CPPFLAGS="$OPENSSL_INCLUDES $CPPFLAGS"
   LDFLAGS="$OPENSSL_LDFLAGS $LDFLAGS"
   LIBS="$OPENSSL_LIBS $LIBS"
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for OpenSSL" >&5
+printf %s "checking for OpenSSL... " >&6; }
   cat confdefs.h - <<_ACEOF >conftest.$ac_ext
 /* end confdefs.h.  */
 #include <openssl/ssl.h>
@@ -4033,9 +4041,13 @@ SSL_new(NULL)
 _ACEOF
 if ac_fn_c_try_link "$LINENO"
 then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf '%s\n' "yes" >&6; }
 
 else case e in #(
-  e) as_fn_error $? "No openssl found. With --disable-openssl, libtgl will use libgcrypt instead." "$LINENO" 5 ;;
+  e) { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf '%s\n' "no" >&6; }
+     as_fn_error $? "No openssl found. With --disable-openssl, libtgl will use libgcrypt instead." "$LINENO" 5 ;;
 esac
 fi
 rm -f core conftest.err conftest.$ac_objext conftest.beam \

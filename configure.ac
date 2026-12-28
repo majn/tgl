@@ -39,8 +39,12 @@ AC_DEFUN([TGL_CHECK_OPENSSL], [
   CPPFLAGS="$OPENSSL_INCLUDES $CPPFLAGS"
   LDFLAGS="$OPENSSL_LDFLAGS $LDFLAGS"
   LIBS="$OPENSSL_LIBS $LIBS"
+  AC_MSG_CHECKING([for OpenSSL])
   AC_LINK_IFELSE([AC_LANG_PROGRAM([#include <openssl/ssl.h>], [SSL_new(NULL)])],
-    [$1], [$2])
+    [AC_MSG_RESULT([yes])
+     $1],
+    [AC_MSG_RESULT([no])
+     $2])
   CPPFLAGS=$save_CPPFLAGS
   LDFLAGS=$save_LDFLAGS
   LIBS=$save_LIBS
