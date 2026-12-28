@@ -65,6 +65,7 @@
 #include "tgl-methods-in.h"
 
 #include "mtproto-common.h"
+#include "mtproto-key.h"
 
 #define MAX_NET_RES        (1L << 16)
 //extern int log_level;
@@ -1243,6 +1244,10 @@ static int rpc_close (struct tgl_state *TLS, struct connection *c) {
 #define RANDSEED_PASSWORD_LENGTH       0
 int tglmp_on_start (struct tgl_state *TLS) {
   tgl_prng_seed (TLS, RANDSEED_PASSWORD_FILENAME, RANDSEED_PASSWORD_LENGTH);
+
+  if (!TLS->rsa_key_num) {
+    tgl_set_rsa_key_direct (TLS, (unsigned long)tglmp_get_default_e (), tglmp_get_default_key_len (), tglmp_get_default_key ());
+  }
 
   int i;
   int ok = 0;
