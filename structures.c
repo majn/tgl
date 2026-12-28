@@ -180,13 +180,6 @@ tgl_peer_id_t tglf_fetch_peer_id (struct tgl_state *TLS, struct tl_ds_peer *DS_P
 
 }
 
-int tglf_fetch_file_location (struct tgl_state *TLS, struct tgl_file_location *loc, struct tl_ds_file_location *DS_FL){
-  (void)TLS;
-  (void)loc;
-  (void)DS_FL;
-  return 0;
-}
-
 int tglf_fetch_user_status (struct tgl_state *TLS, struct tgl_user_status *S, struct tgl_user *U, struct tl_ds_user_status *DS_US) {
   if (!DS_US) { return 0; }
   switch (DS_US->magic) {
@@ -466,11 +459,12 @@ struct tgl_secret_chat *tglf_fetch_alloc_encrypted_chat (struct tgl_state *TLS, 
     str_to_256 (g_key, DS_STR (DS_EC->g_a));
 
     int user_id =  DS_LVAL (DS_EC->participant_id) + DS_LVAL (DS_EC->admin_id) - tgl_get_peer_id (TLS->our_id);
+    int admin_id = (int) DS_LVAL (DS_EC->admin_id);
     int r = sc_request;
     bl_do_encr_chat (TLS, tgl_get_peer_id (U->id),
       DS_EC->access_hash,
       DS_EC->date,
-      DS_EC->admin_id,
+      &admin_id,
       &user_id,
       NULL,
       (void *)g_key,
@@ -811,8 +805,6 @@ void tglf_fetch_photo_size (struct tgl_state *TLS, struct tgl_photo_size *S, str
   if (DS_PS->bytes) {
     S->size = DS_PS->bytes->len;
   }
-
-  tglf_fetch_file_location (TLS, &S->loc, NULL);
 }
 
 void tglf_fetch_geo (struct tgl_state *TLS, struct tgl_geo *G, struct tl_ds_geo_point *DS_GP) {
@@ -886,18 +878,6 @@ struct tgl_photo *tglf_fetch_alloc_photo (struct tgl_state *TLS, struct tl_ds_ph
   }
 
   return P;
-}
-
-struct tgl_document *tglf_fetch_alloc_video (struct tgl_state *TLS, struct tl_ds_video *DS_V){
-  (void)TLS;
-  (void)DS_V;
-  return NULL;
-}
-
-struct tgl_document *tglf_fetch_alloc_audio (struct tgl_state *TLS, struct tl_ds_audio *DS_A){
-  (void)TLS;
-  (void)DS_A;
-  return NULL;
 }
 
 void tglf_fetch_document_attribute (struct tgl_state *TLS, struct tgl_document *D, struct tl_ds_document_attribute *DS_DA) {

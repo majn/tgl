@@ -3,6 +3,7 @@ autom4te.cache
 config.h
 config.log
 config.status
+*~
 .idea/
 nbproject/
 bin/

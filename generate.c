@@ -360,7 +360,6 @@ int gen_uni_skip (struct tl_tree *t, char *cur_name, int *vars, int first, int f
   int j;
   struct tl_tree_type *t1;
   struct tl_tree_array *t2;
-  int y;
   int L = strlen (cur_name);
   char *fail = fun == 1 ? "return 0;" : fun == -1 ? "return;" : "return -1;";
   switch (x) {
@@ -385,11 +384,11 @@ int gen_uni_skip (struct tl_tree *t, char *cur_name, int *vars, int first, int f
     t2 = (void *)t;
     
     sprintf (cur_name + L, "->params[0]");
-    y = gen_uni_skip (t2->multiplicity, cur_name, vars, 0, fun);    
+    gen_uni_skip (t2->multiplicity, cur_name, vars, 0, fun);
     cur_name[L] = 0;
 
     sprintf (cur_name + L, "->params[1]");
-    y += gen_uni_skip (t2->args[0]->type, cur_name, vars, 0, fun);
+    gen_uni_skip (t2->args[0]->type, cur_name, vars, 0, fun);
     cur_name[L] = 0;
     return 0;
   case NODE_TYPE_VAR_TYPE:
@@ -517,6 +516,7 @@ int gen_field_skip (struct arg *arg, int *vars, int num) {
       if (vars[arg->var_num] == 0) {
         printf ("%sif (in_remaining () < 4) { return -1;}\n", offset);
         printf ("%sstruct paramed_type *var%d = INT2PTR (fetch_int ());\n", offset, arg->var_num);
+        printf ("%s(void)var%d;\n", offset, arg->var_num);
         vars[arg->var_num] = 2;
       } else if (vars[arg->var_num] == 2) {
         printf ("%sif (in_remaining () < 4) { return -1;}\n", offset);
@@ -528,7 +528,7 @@ int gen_field_skip (struct arg *arg, int *vars, int num) {
     }
   } else {
     int t = TL_TREE_METHODS (arg->type)->type (arg->type);
-    if (t == NODE_TYPE_TYPE || t == NODE_TYPE_VAR_TYPE) {    
+    if (t == NODE_TYPE_TYPE || t == NODE_TYPE_VAR_TYPE) {
       printf ("%sstruct paramed_type *field%d = \n", offset, num);
       assert (gen_create (arg->type, vars, 2 + o) >= 0);
       printf (";\n");
@@ -587,6 +587,7 @@ int gen_field_fetch (struct arg *arg, int *vars, int num, int empty) {
         printf ("%sif (in_remaining () < 4) { return -1;}\n", offset);
         printf ("%seprintf (\" %%d\", prefetch_int ());\n", offset);
         printf ("%sstruct paramed_type *var%d = INT2PTR (fetch_int ());\n", offset, arg->var_num);
+        printf ("%s(void)var%d;\n", offset, arg->var_num);
         vars[arg->var_num] = 2;
       } else if (vars[arg->var_num] == 2) {
         printf ("%sif (in_remaining () < 4) { return -1;}\n", offset);
@@ -833,6 +834,7 @@ int gen_field_fetch_ds (struct arg *arg, int *vars, int num, int empty) {
       }
       if (vars[arg->var_num] == 0) {
         printf ("%sstruct paramed_type *var%d = INT2PTR (fetch_int ());\n", offset, arg->var_num);
+        printf ("%s(void)var%d;\n", offset, arg->var_num);
         vars[arg->var_num] = 2;
       } else if (vars[arg->var_num] == 2) {
         printf ("%sassert (vars%d == INT2PTR (fetch_int ()));\n", offset, arg->var_num);
@@ -856,9 +858,7 @@ int gen_field_fetch_ds (struct arg *arg, int *vars, int num, int empty) {
       } else {
         printf ("%sresult->f%d = ", offset, num - 1);
       }
-      if (t == NODE_TYPE_TYPE && !strcmp (((struct tl_tree_type *)arg->type)->type->id, "Vector")) {
-        printf ("(void *)");
-      }
+      printf ("(void *)");
       if (!bare) {
         printf ("fetch_ds_type_%s (field%d);\n", t == NODE_TYPE_VAR_TYPE ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, num);
       } else {
@@ -917,6 +917,7 @@ int gen_field_free_ds (struct arg *arg, int *vars, int num, int empty) {
       if (safe_field_name (arg->id) && strlen (safe_field_name (arg->id))) {
         if (vars[arg->var_num] == 0) {
           printf ("%sstruct paramed_type *var%d = INT2PTR (*D->%s);\n", offset, arg->var_num, safe_field_name (arg->id));
+          printf ("%s(void)var%d;\n", offset, arg->var_num);
           vars[arg->var_num] = 2;
         } else if (vars[arg->var_num] == 2) {
           printf ("%sassert (vars%d == INT2PTR (*D->%s));\n", offset, arg->var_num, safe_field_name (arg->id));
@@ -925,6 +926,7 @@ int gen_field_free_ds (struct arg *arg, int *vars, int num, int empty) {
       } else {
         if (vars[arg->var_num] == 0) {
           printf ("%sstruct paramed_type *var%d = INT2PTR (*D->f%d);\n", offset, arg->var_num, num - 1);
+          printf ("%s(void)var%d;\n", offset, arg->var_num);
           vars[arg->var_num] = 2;
         } else if (vars[arg->var_num] == 2) {
           printf ("%sassert (vars%d == *D->f%d);\n", offset, arg->var_num, num - 1);
@@ -940,9 +942,9 @@ int gen_field_free_ds (struct arg *arg, int *vars, int num, int empty) {
       printf (";\n");
       int any = (t == NODE_TYPE_VAR_TYPE) || ((struct tl_tree_type *)arg->type)->type->name == NAME_VECTOR;
       if (safe_field_name (arg->id) && strlen (safe_field_name (arg->id))) {
-        printf ("%sfree_ds_type_%s (D->%s, field%d);\n", offset, any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, safe_field_name (arg->id), num);      
+        printf ("%sfree_ds_type_%s ((void *)D->%s, field%d);\n", offset, any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, safe_field_name (arg->id), num);
       } else {
-        printf ("%sfree_ds_type_%s (D->f%d, field%d);\n", offset, any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, num - 1, num);      
+        printf ("%sfree_ds_type_%s ((void *)D->f%d, field%d);\n", offset, any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, num - 1, num);
       }
     } else {
       assert (t == NODE_TYPE_ARRAY);
@@ -956,9 +958,9 @@ int gen_field_free_ds (struct arg *arg, int *vars, int num, int empty) {
       printf ("%s  int i = 0;\n", offset);
       printf ("%s  while (i < multiplicity%d) {\n", offset, num);
       if (safe_field_name (arg->id) && strlen (safe_field_name (arg->id))) {
-        printf ("%s    free_ds_type_%s (D->%s[i ++], field%d);\n", offset, "any", safe_field_name (arg->id), num);
+        printf ("%s    free_ds_type_%s ((void *)D->%s[i ++], field%d);\n", offset, "any", safe_field_name (arg->id), num);
       } else {
-        printf ("%s    free_ds_type_%s (D->f%d[i ++], field%d);\n", offset, "any", num - 1, num);
+        printf ("%s    free_ds_type_%s ((void *)D->f%d[i ++], field%d);\n", offset, "any", num - 1, num);
       }
       printf ("%s  }\n", offset);
       printf ("%s}\n", offset);
@@ -995,6 +997,7 @@ int gen_field_store_ds (struct arg *arg, int *vars, int num, int empty) {
       if (safe_field_name (arg->id) && strlen (safe_field_name (arg->id))) {
         if (vars[arg->var_num] == 0) {
           printf ("%sstruct paramed_type *var%d = INT2PTR (*D->%s);\n", offset, arg->var_num, safe_field_name (arg->id));
+          printf ("%s(void)var%d;\n", offset, arg->var_num);
           vars[arg->var_num] = 2;
         } else if (vars[arg->var_num] == 2) {
           printf ("%sassert (vars%d == INT2PTR (*D->%s));\n", offset, arg->var_num, safe_field_name (arg->id));
@@ -1003,6 +1006,7 @@ int gen_field_store_ds (struct arg *arg, int *vars, int num, int empty) {
       } else {
         if (vars[arg->var_num] == 0) {
           printf ("%sstruct paramed_type *var%d = INT2PTR (*D->f%d);\n", offset, arg->var_num, num - 1);
+          printf ("%s(void)var%d;\n", offset, arg->var_num);
           vars[arg->var_num] = 2;
         } else if (vars[arg->var_num] == 2) {
           printf ("%sassert (vars%d == *D->f%d);\n", offset, arg->var_num, num - 1);
@@ -1021,11 +1025,10 @@ int gen_field_store_ds (struct arg *arg, int *vars, int num, int empty) {
       assert (gen_create (arg->type, vars, 2 + o) >= 0);
       printf (";\n");
       int any = (t == NODE_TYPE_VAR_TYPE);
-      int vec = ((struct tl_tree_type *)arg->type)->type->name == NAME_VECTOR;
       if (safe_field_name (arg->id) && strlen (safe_field_name (arg->id))) {
-        printf ("%sstore_ds_type_%s%s (%sD->%s, field%d);\n", offset, bare ? "bare_" : "", any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, vec ? "(void *)" : "", safe_field_name (arg->id), num);      
+        printf ("%sstore_ds_type_%s%s ((void *)D->%s, field%d);\n", offset, bare ? "bare_" : "", any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, safe_field_name (arg->id), num);
       } else {
-        printf ("%sstore_ds_type_%s%s (%sD->f%d, field%d);\n", offset, bare ? "bare_" : "", any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, vec ? "(void *)" : "", num - 1, num);      
+        printf ("%sstore_ds_type_%s%s ((void *)D->f%d, field%d);\n", offset, bare ? "bare_" : "", any ? "any" : ((struct tl_tree_type *)arg->type)->type->print_id, num - 1, num);
       }
     } else {
       assert (t == NODE_TYPE_ARRAY);
@@ -1039,9 +1042,9 @@ int gen_field_store_ds (struct arg *arg, int *vars, int num, int empty) {
       printf ("%s  int i = 0;\n", offset);
       printf ("%s  while (i < multiplicity%d) {\n", offset, num);
       if (safe_field_name (arg->id) && strlen (safe_field_name (arg->id))) {
-        printf ("%s    store_ds_type_%s (D->%s[i ++], field%d);\n", offset, "any", safe_field_name (arg->id), num);
+        printf ("%s    store_ds_type_%s ((void *)D->%s[i ++], field%d);\n", offset, "any", safe_field_name (arg->id), num);
       } else {
-        printf ("%s    store_ds_type_%s (D->f%d[i ++], field%d);\n", offset, "any", num - 1, num);
+        printf ("%s    store_ds_type_%s ((void *)D->f%d[i ++], field%d);\n", offset, "any", num - 1, num);
       }
       printf ("%s  }\n", offset);
       printf ("%s}\n", offset);
@@ -1078,6 +1081,7 @@ int gen_field_print_ds (struct arg *arg, int *vars, int num, int empty) {
       if (safe_field_name (arg->id) && strlen (safe_field_name (arg->id))) {
         if (vars[arg->var_num] == 0) {
           printf ("%sstruct paramed_type *var%d = INT2PTR (*DS->%s);\n", offset, arg->var_num, safe_field_name (arg->id));
+          printf ("%s(void)var%d;\n", offset, arg->var_num);
           vars[arg->var_num] = 2;
         } else if (vars[arg->var_num] == 2) {
           printf ("%sassert (vars%d == INT2PTR (*DS->%s));\n", offset, arg->var_num, safe_field_name (arg->id));
@@ -1085,6 +1089,7 @@ int gen_field_print_ds (struct arg *arg, int *vars, int num, int empty) {
       } else {
         if (vars[arg->var_num] == 0) {
           printf ("%sstruct paramed_type *var%d = INT2PTR (*DS->f%d);\n", offset, arg->var_num, num - 1);
+          printf ("%s(void)var%d;\n", offset, arg->var_num);
           vars[arg->var_num] = 2;
         } else if (vars[arg->var_num] == 2) {
           printf ("%sassert (vars%d == *DS->f%d);\n", offset, arg->var_num, num - 1);

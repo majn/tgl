@@ -563,7 +563,6 @@ static void create_temp_auth_key (struct tgl_state *TLS, struct connection *c) {
 
 int tglmp_encrypt_inner_temp (struct tgl_state *TLS, struct connection *c, int *msg, int msg_ints, int useful, void *data, long long msg_id);
 static long long msg_id_override;
-static void mpc_on_get_config (struct tgl_state *TLS, void *extra, int success);
 static void bind_temp_auth_key (struct tgl_state *TLS, struct connection *c);
 
 /* {{{ RECV AUTH COMPLETE */
@@ -1198,11 +1197,6 @@ static int rpc_execute (struct tgl_state *TLS, struct connection *c, int op, int
 static int tc_close (struct tgl_state *TLS, struct connection *c, int who) {
   vlogprintf (E_DEBUG, "outbound rpc connection from dc #%d : closing by %d\n", TLS->net_methods->get_dc(c)->id, who);
   return 0;
-}
-static void mpc_on_get_config (struct tgl_state *TLS, void *extra, int success) {
-      if (!success) { vlogprintf (E_ERROR, "mpc_on_get_config failed\n"); return; }
-  struct tgl_dc *DC = extra;
-  DC->flags |= 4;
 }
 
 static int tc_becomes_ready (struct tgl_state *TLS, struct connection *c) {

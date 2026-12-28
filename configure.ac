@@ -1,93 +1,122 @@
-AC_PREREQ([2.68])
-AC_INIT([telegram-cli], [1.0])
-AC_CONFIG_SRCDIR([config.h.in])
+AC_PREREQ([2.73])
+AC_INIT([tgl], [2.0])
+AC_CONFIG_SRCDIR([tgl.c])
 AC_CONFIG_HEADERS([config.h])
 
-m4_include([m4_ax_check_openssl.m4])
-m4_include([m4_ax_check_zlib.m4])
+AC_DEFUN([TGL_CHECK_OPENSSL], [
+  OPENSSL_INCLUDES= OPENSSL_LIBS= OPENSSL_LDFLAGS=
+  AC_ARG_VAR([PKG_CONFIG], [path to pkg-config])
+  tgl_pkg_config_user=no
+  AS_IF([test "${PKG_CONFIG+set}" = set && test -n "$PKG_CONFIG"],
+    [tgl_pkg_config_user=yes])
+  AC_ARG_WITH([openssl],
+    [AS_HELP_STRING([--with-openssl=DIR], [root of the OpenSSL installation])],
+    [AS_CASE([$withval],
+       [no|n], [AC_MSG_ERROR([use --disable-openssl to build without OpenSSL])],
+       [""|yes|y|ye], [AC_MSG_ERROR([Invalid --with-openssl value; use --with-openssl=DIR])],
+       [AS_IF([test ! -f "$withval/include/openssl/ssl.h"],
+          [AC_MSG_ERROR([OpenSSL headers not found in $withval/include])])
+        OPENSSL_INCLUDES="-I$withval/include"
+        OPENSSL_LDFLAGS="-L$withval/lib"
+        AS_IF([test -d "$withval/lib64"],
+          [OPENSSL_LDFLAGS="-L$withval/lib64 $OPENSSL_LDFLAGS"])
+        OPENSSL_LIBS="-lssl -lcrypto"])],
+    [AS_IF([test -z "$PKG_CONFIG"],
+       [AC_PATH_TOOL([PKG_CONFIG], [pkg-config])])
+     AS_IF([test -n "$PKG_CONFIG" &&
+            { test "$cross_compiling" != yes ||
+              test -n "$PKG_CONFIG_SYSROOT_DIR" ||
+              test -n "$PKG_CONFIG_LIBDIR" ||
+              test "$tgl_pkg_config_user" = yes; } &&
+            $PKG_CONFIG --exists openssl >/dev/null 2>&1],
+       [OPENSSL_INCLUDES=`$PKG_CONFIG openssl --cflags-only-I`
+        OPENSSL_LDFLAGS=`$PKG_CONFIG openssl --libs-only-L`
+        OPENSSL_LIBS=`$PKG_CONFIG openssl --libs-only-l`])])
 
-# Checks for programs.
+  save_CPPFLAGS=$CPPFLAGS
+  save_LDFLAGS=$LDFLAGS
+  save_LIBS=$LIBS
+  CPPFLAGS="$OPENSSL_INCLUDES $CPPFLAGS"
+  LDFLAGS="$OPENSSL_LDFLAGS $LDFLAGS"
+  LIBS="$OPENSSL_LIBS $LIBS"
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([#include <openssl/ssl.h>], [SSL_new(NULL)])],
+    [$1], [$2])
+  CPPFLAGS=$save_CPPFLAGS
+  LDFLAGS=$save_LDFLAGS
+  LIBS=$save_LIBS
+
+  AC_SUBST([OPENSSL_INCLUDES])
+  AC_SUBST([OPENSSL_LIBS])
+  AC_SUBST([OPENSSL_LDFLAGS])
+])
+
 AC_PROG_CC
-AC_CHECK_TOOL(AR, ar, [AC_MSG_ERROR([No ar found.  Huh?])])
+AC_PROG_AR
+AS_IF([test "x$AR" = "x:" || test -z "$AR"],
+  [AC_MSG_ERROR([No ar found])])
 
-# BSD locations for headers and libraries from packages, Linux locations for self-compiled stuff.
-# NOTE: Commented out for cross-compilation to iPhoneOS 1 (these are host paths)
-# CPPFLAGS="$CPPFLAGS -I/usr/local/include"
-# LDFLAGS="$LDFLAGS -L/usr/local/lib"
-# Checks for libraries.
 AC_SEARCH_LIBS([clock_gettime], [rt])
 
-EVENT_VER=""
 EXTRA_OBJECTS=""
+EXTF_OBJECTS=""
 
-#     OPENSSL_INCLUDES to the include directives required
-#     OPENSSL_LIBS to the -l directives required
-#     OPENSSL_LDFLAGS to the -L or -R flags required
+AC_ARG_ENABLE([openssl],
+  [AS_HELP_STRING([--disable-openssl],
+    [disable OpenSSL and link against libgcrypt instead])],
+  [AS_IF([test "x$enableval" = "xno"],
+    [AC_DEFINE([TGL_AVOID_OPENSSL], [1],
+       [avoid OpenSSL entirely, use libgcrypt instead (this can't read *.pub files, though.)])
+     AC_CHECK_LIB([gcrypt], [gcry_mpi_snatch], [],
+       [AC_MSG_ERROR([Need libgcrypt >= 1.60])])],
+    [TGL_CHECK_OPENSSL(, [AC_MSG_ERROR([No openssl found.])])])],
+  [TGL_CHECK_OPENSSL(, [AC_MSG_ERROR([No openssl found. With --disable-openssl, libtgl will use libgcrypt instead.])])])
 
-AC_ARG_ENABLE(openssl,[  --disable-openssl	  disables OpenSSL, and don't link against it
-			  (this can't read *.pub files, though.)],
-  [ 
-  if test "x$enableval" = "xno" ; then    
-  	AC_DEFINE([TGL_AVOID_OPENSSL],[1],[avoid OpenSSL entirely, use libgcrypt instead (this can't read *.pub files, though.)])
-    AC_CHECK_LIB([gcrypt], [gcry_mpi_snatch], [], [AC_MSG_ERROR(["Need libgcrypt >= 1.60"])])
-  else
-    # Don't be annoying, so don't inform the user about --disable-openssl
-    AX_CHECK_OPENSSL(,[AC_MSG_ERROR([No openssl found.])])
-  fi 
-  ],[
-  AX_CHECK_OPENSSL(,[AC_MSG_ERROR([No openssl found. With --disable-openssl, libtgl will use libgcrypt instead.])])
-  ])
+AC_CHECK_HEADER([zlib.h], [], [AC_MSG_ERROR([No zlib found])],
+  [#include <stddef.h>])
+AC_CHECK_LIB([z], [inflateEnd], [], [AC_MSG_ERROR([No zlib found])])
 
-AX_CHECK_ZLIB(, [AC_MSG_ERROR([No zlib found])])
+AC_ARG_ENABLE([extf],
+  [AS_HELP_STRING([--enable-extf],
+    [enable extended queries system (disabled by default)])],
+  [AS_IF([test "x$enableval" = "xyes"],
+    [EXTF_OBJECTS="objs/auto/auto-fetch.o objs/auto/auto-store.o objs/auto/auto-autocomplete.o objs/auto/auto-print-ds.o"],
+    [AC_DEFINE([DISABLE_EXTF], [1], [disable extf queries])])],
+  [AC_DEFINE([DISABLE_EXTF], [1], [disable extf queries])])
 
-AC_ARG_ENABLE(extf,[  --enable-extf		  enables extended queries system],
-  [ 
-  if test "x$enableval" = "xno" ; then    
-    AC_DEFINE([DISABLE_EXTF],[1],[disable extf queries])
-  fi 
-  ],[
-  ])
+AC_ARG_ENABLE([libevent],
+  [AS_HELP_STRING([--enable-libevent],
+    [include libevent-based net and timers])],
+  [AS_IF([test "x$enableval" = "xyes"],
+    [AC_CHECK_LIB([event], [event_base_new], [],
+       [AC_MSG_ERROR([no libevent found])])
+     AC_CHECK_HEADER([event2/event.h], [],
+       [AC_MSG_ERROR([libevent 2 headers not found])],
+       [#include <stddef.h>])
+     EXTRA_OBJECTS="${EXTRA_OBJECTS} objs/tgl-net.o objs/tgl-timers.o"])],
+  [])
 
-AC_ARG_ENABLE(libevent,[  --enable-libevent	  include libevent-based net and timers],
-  [ 
-  if test "x$enableval" = "xyes" ; then
-    AC_CHECK_LIB([event], [event_base_new], [], [AC_MSG_ERROR([no libevent found])])
-    AC_CHECK_HEADER(event2/event.h, [AC_DEFINE([EVENT_V2], [1], [Use libevent v2])], [
-      AC_CHECK_HEADER(event.h, [AC_DEFINE([EVENT_V1], [1], [Use libevent v1])], [AC_MSG_ERROR([no libevent found])])
-    ])
-    EXTRA_OBJECTS="${EXTRA_OBJECTS} objs/tgl-net.o objs/tgl-timers.o"
-  fi
-  ],[
-  ])
+AC_ARG_ENABLE([valgrind],
+  [AS_HELP_STRING([--enable-valgrind],
+    [add fixes for correct valgrind work])],
+  [AS_IF([test "x$enableval" = "xyes"],
+    [AC_CHECK_HEADER([valgrind/memcheck.h],
+      [AC_DEFINE([VALGRIND_FIXES], [1], [fixed for correct valgrind work])],
+      [], [#include <stddef.h>])])],
+  [])
 
-AC_ARG_ENABLE(valgrind,[  --enable-valgrind	  fixes for correct valgrind work],
-  [ 
-  if test "x$enableval" = "xyes" ; then
-    AC_CHECK_HEADER(valgrind/memcheck.h, [AC_DEFINE([VALGRIND_FIXES], [1], [fixed for correct valgrind work])], [
-    ])
-  fi
-  ],[
-  ])
-    
-# Checks for header files.
-AC_CHECK_HEADERS([fcntl.h malloc.h netdb.h stdlib.h string.h unistd.h arpa/inet.h mach/mach.h netinet/in.h sys/file.h sys/socket.h termios.h])
+AC_CHECK_HEADERS([execinfo.h],
+  [AC_SEARCH_LIBS([backtrace_symbols_fd], [execinfo])],
+  [], [#include <stddef.h>])
 
-# FreeBSD needs -lexecinfo
-AC_CHECK_HEADERS([execinfo.h], [tgl_found_execinfo_header=yes; break;])
-AS_IF([test "x$tgl_found_execinfo_header" = "xyes"],
-	[AC_SEARCH_LIBS([backtrace_symbols_fd], [execinfo])])
-
-
-# Checks for typedefs, structures, and compiler characteristics.
-AC_TYPE_SIZE_T
-AC_TYPE_UID_T
-AC_C_INLINE
-
-# Checks for library functions.
-AC_CHECK_FUNCS([alarm endpwent malloc memset memmove mkdir realloc select socket strdup strndup uname])
+AC_ARG_ENABLE([silent-rules],
+  [AS_HELP_STRING([--enable-silent-rules],
+    [less verbose build output (undo: "make V=1")])],
+  [AS_IF([test "x$enableval" = "xno"], [V=1], [V=0])],
+  [V=0])
 
 AC_SUBST(EXTRA_LIBS)
 AC_SUBST(EXTRA_OBJECTS)
+AC_SUBST(EXTF_OBJECTS)
+AC_SUBST(V)
 AC_CONFIG_FILES([Makefile])
 AC_OUTPUT
-

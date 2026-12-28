@@ -929,20 +929,6 @@ void tgl_do_send_code (struct tgl_state *TLS, const char *phone, int phone_len, 
 }
 
 
-static int phone_call_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
-  if (q->callback) {
-    ((void (*)(struct tgl_state *TLS, void *, int))(q->callback))(TLS, q->callback_extra, 1);
-  }
-  return 0;
-}
-
-static struct query_methods phone_call_methods  = {
-  .on_answer = phone_call_on_answer,
-  .on_error = q_void_on_error,
-  .type = TYPE_TO_PARAM(bool),
-  .name = "phone call"
-};
-
 void tgl_do_phone_call (struct tgl_state *TLS, const char *phone, int phone_len, const char *hash, int hash_len, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
   (void)phone;
   (void)phone_len;
@@ -3477,7 +3463,7 @@ static void download_next_part (struct tgl_state *TLS, struct download *D, void 
     out_cstring (D->file_reference && D->file_reference_len > 0 ? D->file_reference : "",
                  D->file_reference && D->file_reference_len > 0 ? D->file_reference_len : 0);
     out_string (D->thumb_size ? D->thumb_size : "x");
-  } else if (D->type == CODE_input_document_file_location) {
+  } else if ((unsigned int) D->type == CODE_input_document_file_location) {
     out_int (CODE_input_document_file_location);
     out_long (D->id);
     out_long (D->access_hash);
@@ -5362,14 +5348,6 @@ void tgl_do_upgrade_group (struct tgl_state *TLS, tgl_peer_id_t id, void (*callb
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &send_msgs_methods, 0, callback, callback_extra);
 }
 
-
-static void set_flag_4 (struct tgl_state *TLS, void *_D, int success) {
-  struct tgl_dc *D = _D;
-  assert (success);
-  D->flags |= 4;
-
-  TLS->timer_methods->insert (D->ev, TLS->temp_key_expire_time * 0.9);
-}
 
 static int send_bind_temp_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
   struct tgl_dc *DC = q->extra;
