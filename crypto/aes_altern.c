@@ -171,7 +171,7 @@ TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned 
     return NULL;
   }
   if (gcry_cipher_setkey (ret->hd, key, 32) != 0 ||
-      gcry_cipher_setiv (ret->hd, iv, 16) != 0) {
+      gcry_cipher_setctr (ret->hd, iv, 16) != 0) {
     gcry_cipher_close (ret->hd);
     free (ret);
     return NULL;
