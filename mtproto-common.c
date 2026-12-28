@@ -278,31 +278,71 @@ int tgl_fetch_bignum (TGLC_bn *x) {
 }
 
 int tgl_pad_rsa_encrypt (struct tgl_state *TLS, char *from, int from_len, char *to, int size, TGLC_bn *N, TGLC_bn *E) {
-  int pad = (255000 - from_len - 32) % 255 + 32;
-  int chunks = (from_len + pad) / 255;
   int bits = TGLC_bn_num_bits (N);
   assert (bits >= 2041 && bits <= 2048);
-  assert (from_len > 0 && from_len <= 2550);
-  assert (size >= chunks * 256);
-  assert (TGLC_rand_pseudo_bytes ((unsigned char *) from + from_len, pad) >= 0);
+  assert (from_len > 0 && from_len <= 144);
+  assert (size >= 256);
+
+  unsigned char data[192];
+  unsigned char buf[224];
+  unsigned char enc[256];
+  unsigned char key[32], iv[32], hash[32], hash2[32];
   int i;
+
+  memcpy (data, from, from_len);
+  assert (TGLC_rand_bytes (data + from_len, sizeof (data) - from_len) > 0);
+
   TGLC_bn *x = TGLC_bn_new ();
   TGLC_bn *y = TGLC_bn_new ();
-  assert(x);
-  assert(y);
-  rsa_encrypted_chunks += chunks;
-  for (i = 0; i < chunks; i++) {
-    TGLC_bn_bin2bn ((unsigned char *) from, 255, x);
-    assert (TGLC_bn_mod_exp (y, x, E, N, TLS->TGLC_bn_ctx) == 1);
-    unsigned l = 256 - TGLC_bn_num_bytes (y);
-    assert (l <= 256);
-    memset (to, 0, l);
-    TGLC_bn_bn2bin (y, (unsigned char *) to + l);
-    to += 256;
+  assert (x && y);
+
+  for (;;) {
+    assert (TGLC_rand_bytes (key, sizeof (key)) > 0);
+    TGLC_sha256_ctx *h = TGLC_sha256_ctx_new ();
+    assert (h);
+    TGLC_sha256_ctx_update (h, key, sizeof (key));
+    TGLC_sha256_ctx_update (h, data, sizeof (data));
+    TGLC_sha256_ctx_final (h, hash);
+    TGLC_sha256_ctx_free (h);
+
+    memcpy (buf, data, sizeof (data));
+    for (i = 0; i < (int)(sizeof (data) / 2); i++) {
+      unsigned char t = buf[i];
+      buf[i] = buf[sizeof (data) - 1 - i];
+      buf[sizeof (data) - 1 - i] = t;
+    }
+    memcpy (buf + sizeof (data), hash, sizeof (hash));
+    memset (iv, 0, sizeof (iv));
+
+    TGLC_aes_key ak;
+    TGLC_aes_set_encrypt_key (key, 256, &ak);
+    TGLC_aes_ige_encrypt (buf, enc + 32, sizeof (buf), &ak, iv, 1);
+    memset (&ak, 0, sizeof (ak));
+
+    TGLC_sha256 (enc + 32, sizeof (enc) - 32, hash2);
+    for (i = 0; i < 32; i++) {
+      enc[i] = key[i] ^ hash2[i];
+    }
+
+    TGLC_bn_bin2bn (enc, sizeof (enc), x);
+    if (TGLC_bn_cmp (x, N) < 0) {
+      assert (TGLC_bn_mod_exp (y, x, E, N, TLS->TGLC_bn_ctx) == 1);
+      int l = TGLC_bn_num_bytes (y);
+      assert (l <= 256);
+      memset (to, 0, 256 - l);
+      TGLC_bn_bn2bin (y, (unsigned char *) to + 256 - l);
+      break;
+    }
   }
+
+  memset (key, 0, sizeof (key));
+  memset (hash, 0, sizeof (hash));
+  memset (hash2, 0, sizeof (hash2));
+  memset (enc, 0, sizeof (enc));
   TGLC_bn_free (x);
   TGLC_bn_free (y);
-  return chunks * 256;
+  rsa_encrypted_chunks += 1;
+  return 256;
 }
 
 int tgl_pad_rsa_decrypt (struct tgl_state *TLS, char *from, int from_len, char *to, int size, TGLC_bn *N, TGLC_bn *D) {

@@ -223,7 +223,7 @@ static int send_req_pq_packet (struct tgl_state *TLS, struct connection *c) {
 
   tglt_secure_random (DC->nonce, 16);
   clear_packet ();
-  out_int (CODE_req_pq);
+  out_int (CODE_req_pq_multi);
   out_ints ((int *)DC->nonce, 4);
   rpc_send_packet (TLS, c);
 
@@ -231,14 +231,14 @@ static int send_req_pq_packet (struct tgl_state *TLS, struct connection *c) {
   return 1;
 }
 
-// req_pq#60469778 nonce:int128 = ResPQ
+// req_pq_multi#be7e8ef1 nonce:int128 = ResPQ
 static int send_req_pq_temp_packet (struct tgl_state *TLS, struct connection *c) {
   struct tgl_dc *DC = TLS->net_methods->get_dc (c);
   assert (DC->state == st_authorized);
 
   tglt_secure_random (DC->nonce, 16);
   clear_packet ();
-  out_int (CODE_req_pq);
+  out_int (CODE_req_pq_multi);
   out_ints ((int *)DC->nonce, 4);
   rpc_send_packet (TLS, c);
 
@@ -249,8 +249,8 @@ static int send_req_pq_temp_packet (struct tgl_state *TLS, struct connection *c)
 
 /* {{{ REQ DH */
 // req_DH_params#d712e4be nonce:int128 server_nonce:int128 p:string q:string public_key_fingerprint:long encrypted_data:string = Server_DH_Params;
-// p_q_inner_data#83c95aec pq:string p:string q:string nonce:int128 server_nonce:int128 new_nonce:int256 = P_Q_inner_data;
-// p_q_inner_data_temp#3c6a84d4 pq:string p:string q:string nonce:int128 server_nonce:int128 new_nonce:int256 expires_in:int = P_Q_inner_data;
+// p_q_inner_data_dc#a9f55f95 pq:string p:string q:string nonce:int128 server_nonce:int128 new_nonce:int256 dc:int = P_Q_inner_data;
+// p_q_inner_data_temp_dc#56fddf88 pq:string p:string q:string nonce:int128 server_nonce:int128 new_nonce:int256 dc:int expires_in:int = P_Q_inner_data;
 static void send_req_dh_packet (struct tgl_state *TLS, struct connection *c, TGLC_bn *pq, int temp_key) {
   struct tgl_dc *DC = TLS->net_methods->get_dc (c);
 
@@ -259,8 +259,7 @@ static void send_req_dh_packet (struct tgl_state *TLS, struct connection *c, TGL
   assert (bn_factorize (pq, p, q) >= 0);
 
   clear_packet ();
-  packet_ptr += 5;
-  out_int (temp_key ? CODE_p_q_inner_data_temp : CODE_p_q_inner_data);
+  out_int (temp_key ? CODE_p_q_inner_data_temp_dc : CODE_p_q_inner_data_dc);
 
   out_bignum (pq);
   out_bignum (p);
@@ -270,12 +269,13 @@ static void send_req_dh_packet (struct tgl_state *TLS, struct connection *c, TGL
   out_ints ((int *) DC->server_nonce, 4);
   tglt_secure_random (DC->new_nonce, 32);
   out_ints ((int *) DC->new_nonce, 8);
+  out_int (DC->id);
   if (temp_key) {
     out_int (TLS->temp_key_expire_time);
   }
-  TGLC_sha1 ((unsigned char *) (packet_buffer + 5), (packet_ptr - packet_buffer - 5) * 4, (unsigned char *) packet_buffer);
 
   int l = encrypt_packet_buffer (TLS, DC);
+  assert (l == 256);
 
   clear_packet ();
   out_int (CODE_req_DH_params);

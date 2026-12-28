@@ -42,10 +42,13 @@
 #include "tgl-inner.h"
 /* DH key exchange protocol data structures */
 #define	CODE_req_pq			0x60469778
+#define	CODE_req_pq_multi		0xbe7e8ef1
 #define CODE_resPQ			0x05162463
 #define CODE_req_DH_params		0xd712e4be
 #define CODE_p_q_inner_data		0x83c95aec
 #define CODE_p_q_inner_data_temp		0x3c6a84d4
+#define CODE_p_q_inner_data_dc			0xa9f55f95
+#define CODE_p_q_inner_data_temp_dc		0x56fddf88
 #define CODE_server_DH_inner_data	0xb5890dba
 #define CODE_server_DH_params_fail	0x79cb045d
 #define CODE_server_DH_params_ok	0xd0e8075c
