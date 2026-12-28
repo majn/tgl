@@ -23,6 +23,8 @@
 #ifndef TGL_AVOID_OPENSSL
 
 #include <openssl/sha.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "sha.h"
 
@@ -31,6 +33,31 @@ void TGLC_sha1 (const unsigned char *d, size_t n, unsigned char *md) {
 }
 void TGLC_sha256 (const unsigned char *d, size_t n, unsigned char *md) {
   SHA256 (d, n, md);
+}
+
+struct TGLC_sha256_ctx {
+  SHA256_CTX ctx;
+};
+
+TGLC_sha256_ctx *TGLC_sha256_ctx_new (void) {
+  TGLC_sha256_ctx *ret = malloc (sizeof (*ret));
+  if (!ret) { return NULL; }
+  SHA256_Init (&ret->ctx);
+  return ret;
+}
+
+void TGLC_sha256_ctx_update (TGLC_sha256_ctx *ctx, const unsigned char *d, size_t n) {
+  SHA256_Update (&ctx->ctx, d, n);
+}
+
+void TGLC_sha256_ctx_final (TGLC_sha256_ctx *ctx, unsigned char md[32]) {
+  SHA256_Final (md, &ctx->ctx);
+}
+
+void TGLC_sha256_ctx_free (TGLC_sha256_ctx *ctx) {
+  if (!ctx) { return; }
+  memset (ctx, 0, sizeof (*ctx));
+  free (ctx);
 }
 
 #endif

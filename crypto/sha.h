@@ -26,4 +26,11 @@
 void TGLC_sha1 (const unsigned char *d, size_t n, unsigned char *md);
 void TGLC_sha256 (const unsigned char *d, size_t n, unsigned char *md);
 
+typedef struct TGLC_sha256_ctx TGLC_sha256_ctx;
+
+TGLC_sha256_ctx *TGLC_sha256_ctx_new (void);
+void TGLC_sha256_ctx_update (TGLC_sha256_ctx *ctx, const unsigned char *d, size_t n);
+void TGLC_sha256_ctx_final (TGLC_sha256_ctx *ctx, unsigned char md[32]);
+void TGLC_sha256_ctx_free (TGLC_sha256_ctx *ctx);
+
 #endif

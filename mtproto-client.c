@@ -724,20 +724,6 @@ static void init_enc_msg_inner_temp (struct tgl_dc *DC, long long msg_id) {
 };
 
 
-static int aes_encrypt_message (struct tgl_state *TLS, char *key, struct encrypted_message *enc) {
-  unsigned char sha1_buffer[20];
-  const int MINSZ = offsetof (struct encrypted_message, message);
-  const int UNENCSZ = offsetof (struct encrypted_message, server_salt);
-
-  int enc_len = (MINSZ - UNENCSZ) + enc->msg_len;
-  assert (enc->msg_len >= 0 && enc->msg_len <= MAX_MESSAGE_INTS * 4 - 16 && !(enc->msg_len & 3));
-  TGLC_sha1 ((unsigned char *) &enc->server_salt, enc_len, sha1_buffer);
-  vlogprintf (E_DEBUG, "sending message with sha1 %08x\n", *(int *)sha1_buffer);
-  memcpy (enc->msg_key, sha1_buffer + 4, 16);
-  tgl_init_aes_auth (key, enc->msg_key, 1);
-  return tgl_pad_aes_encrypt ((char *) &enc->server_salt, enc_len, (char *) &enc->server_salt, MAX_MESSAGE_INTS * 4 + (MINSZ - UNENCSZ));
-}
-
 long long tglmp_encrypt_send_message (struct tgl_state *TLS, struct connection *c, int *msg, int msg_ints, int flags) {
   struct tgl_dc *DC = TLS->net_methods->get_dc (c);
   struct tgl_session *S = TLS->net_methods->get_session (c);
@@ -747,21 +733,21 @@ long long tglmp_encrypt_send_message (struct tgl_state *TLS, struct connection *
   }
 
   const int UNENCSZ = offsetof (struct encrypted_message, server_salt);
-  if (msg_ints <= 0 || msg_ints > MAX_MESSAGE_INTS - 4) {
+  if (msg_ints <= 0 || msg_ints > MAX_MESSAGE_INTS - 8) {
     return -1;
   }
   if (msg) {
     memcpy (enc_msg.message, msg, msg_ints * 4);
     enc_msg.msg_len = msg_ints * 4;
   } else {
-    if ((enc_msg.msg_len & 0x80000003) || enc_msg.msg_len > MAX_MESSAGE_INTS * 4 - 16) {
+    if ((enc_msg.msg_len & 0x80000003) || enc_msg.msg_len > MAX_MESSAGE_INTS * 4 - 32) {
       return -1;
     }
   }
   init_enc_msg (TLS, S, flags & 1);
 
-  int l = aes_encrypt_message (TLS, DC->temp_auth_key, &enc_msg);
-  assert (l > 0);
+  int l = tgl_mtproto2_encrypt_message (DC->temp_auth_key, &enc_msg);
+  if (l <= 0) { return -1; }
   rpc_send_message (TLS, c, &enc_msg, l + UNENCSZ);
 
   return S->last_msg_id; // Pray that this was set by generate_next_msg_id somehow
@@ -773,7 +759,7 @@ int tglmp_encrypt_inner_temp (struct tgl_state *TLS, struct connection *c, int *
   assert (S);
 
   const int UNENCSZ = offsetof (struct encrypted_message, server_salt);
-  if (msg_ints <= 0 || msg_ints > MAX_MESSAGE_INTS - 4) {
+  if (msg_ints <= 0 || msg_ints > MAX_MESSAGE_INTS - 8) {
     return -1;
   }
   memcpy (enc_msg.message, msg, msg_ints * 4);
@@ -781,8 +767,8 @@ int tglmp_encrypt_inner_temp (struct tgl_state *TLS, struct connection *c, int *
 
   init_enc_msg_inner_temp (DC, msg_id);
 
-  int l = aes_encrypt_message (TLS, DC->auth_key, &enc_msg);
-  assert (l > 0);
+  int l = tgl_mtproto2_encrypt_message (DC->auth_key, &enc_msg);
+  if (l <= 0) { return -1; }
   //rpc_send_message (c, &enc_msg, l + UNENCSZ);
   memcpy (data, &enc_msg, l + UNENCSZ);
 
@@ -1067,40 +1053,27 @@ static int process_rpc_message (struct tgl_state *TLS, struct connection *c, str
     DC->id, enc->auth_key_id, DC->auth_key_id, DC->temp_auth_key_id);
     return 0;
   }
+  char *key;
   if (enc->auth_key_id == DC->temp_auth_key_id) {
     assert (enc->auth_key_id == DC->temp_auth_key_id);
     assert (DC->temp_auth_key_id);
-    tgl_init_aes_auth (DC->temp_auth_key + 8, enc->msg_key, 0);
+    key = DC->temp_auth_key;
   } else {
     assert (enc->auth_key_id == DC->auth_key_id);
     assert (DC->auth_key_id);
-    tgl_init_aes_auth (DC->auth_key + 8, enc->msg_key, 0);
+    key = DC->auth_key;
   }
-
-  int l = tgl_pad_aes_decrypt ((char *)&enc->server_salt, len - UNENCSZ, (char *)&enc->server_salt, len - UNENCSZ);
-  assert (l == len - UNENCSZ);
-
-  if (!(!(enc->msg_len & 3) && enc->msg_len > 0 && enc->msg_len <= len - MINSZ && len - MINSZ - enc->msg_len <= 12)) {
+  if (tgl_mtproto2_decrypt_message (key, enc, len) < 0) {
     vlogprintf (E_WARNING, "Incorrect packet from server. Closing connection\n");
     fail_connection (TLS, c);
     return -1;
   }
-  assert (!(enc->msg_len & 3) && enc->msg_len > 0 && enc->msg_len <= len - MINSZ && len - MINSZ - enc->msg_len <= 12);
 
   struct tgl_session *S = TLS->net_methods->get_session (c);
   if (!S || S->session_id != enc->session_id) {
     vlogprintf (E_WARNING, "Message to bad session. Drop.\n");
     return 0;
   }
-
-  static unsigned char sha1_buffer[20];
-  TGLC_sha1 ((void *)&enc->server_salt, enc->msg_len + (MINSZ - UNENCSZ), sha1_buffer);
-  if (memcmp (&enc->msg_key, sha1_buffer + 4, 16)) {
-    vlogprintf (E_WARNING, "Incorrect packet from server. Closing connection\n");
-    fail_connection (TLS, c);
-    return -1;
-  }
-  assert (!memcmp (&enc->msg_key, sha1_buffer + 4, 16));
 
   int this_server_time = enc->msg_id >> 32LL;
   if (!S->received_messages) {
@@ -1131,9 +1104,6 @@ static int process_rpc_message (struct tgl_state *TLS, struct connection *c, str
 
   //*(long long *)(longpoll_query + 3) = *(long long *)((char *)(&enc->msg_id) + 0x3c);
   //*(long long *)(longpoll_query + 5) = *(long long *)((char *)(&enc->msg_id) + 0x3c);
-
-  assert (l >= (MINSZ - UNENCSZ) + 8);
-  //assert (enc->message[0] == CODE_rpc_result && *(long long *)(enc->message + 1) == client_last_msg_id);
 
   in_ptr = enc->message;
   in_end = in_ptr + (enc->msg_len / 4);

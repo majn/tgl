@@ -372,7 +372,11 @@ int tgl_pad_rsa_decrypt (struct tgl_state *TLS, char *from, int from_len, char *
 //extern TGLC_aes_key aes_key;
 
 void tgl_init_aes_unauth (const char server_nonce[16], const char hidden_client_nonce[32], int encrypt);
-void tgl_init_aes_auth (char auth_key[192], char msg_key[16], int encrypt);
+void tgl_init_aes_auth (const char auth_key[256], const char msg_key[16], int encrypt);
+void tgl_init_aes_auth_ex (const char auth_key[256], const char msg_key[16], int encrypt,
+                           void *key, unsigned char iv[32]);
+int tgl_mtproto2_encrypt_message (const char auth_key[256], struct encrypted_message *enc);
+int tgl_mtproto2_decrypt_message (const char auth_key[256], struct encrypted_message *enc, int len);
 int tgl_pad_aes_encrypt (char *from, int from_len, char *to, int size);
 int tgl_pad_aes_decrypt (char *from, int from_len, char *to, int size);
 

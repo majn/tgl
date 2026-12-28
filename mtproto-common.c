@@ -26,6 +26,7 @@
 #define	_FILE_OFFSET_BITS	64
 
 #include <assert.h>
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -361,44 +362,113 @@ void tgl_init_aes_unauth (const char server_nonce[16], const char hidden_client_
   memset (aes_key_raw, 0, sizeof (aes_key_raw));
 }
 
-void tgl_init_aes_auth (char auth_key[192], char msg_key[16], int encrypt) {
-  static unsigned char buffer[48], hash[20];
-  //  sha1_a = SHA1 (msg_key + substr (auth_key, 0, 32));
-  //  sha1_b = SHA1 (substr (auth_key, 32, 16) + msg_key + substr (auth_key, 48, 16));
-  //  sha1_с = SHA1 (substr (auth_key, 64, 32) + msg_key);
-  //  sha1_d = SHA1 (msg_key + substr (auth_key, 96, 32));
-  //  aes_key = substr (sha1_a, 0, 8) + substr (sha1_b, 8, 12) + substr (sha1_c, 4, 12);
-  //  aes_iv = substr (sha1_a, 8, 12) + substr (sha1_b, 0, 8) + substr (sha1_c, 16, 4) + substr (sha1_d, 0, 8);
+void tgl_init_aes_auth_ex (const char auth_key[256], const char msg_key[16], int encrypt,
+                           void *_key, unsigned char iv[32]) {
+  TGLC_aes_key *key = _key;
+  unsigned char buffer[52], sha256_a[32], sha256_b[32], kr[32];
+  int x = encrypt ? 0 : 8;
+  //  sha256_a = SHA256 (msg_key + substr (auth_key, x, 36));
+  //  sha256_b = SHA256 (substr (auth_key, 40 + x, 36) + msg_key);
+  //  aes_key = substr (sha256_a, 0, 8) + substr (sha256_b, 8, 16) + substr (sha256_a, 24, 8);
+  //  aes_iv = substr (sha256_b, 0, 8) + substr (sha256_a, 8, 16) + substr (sha256_b, 24, 8);
   memcpy (buffer, msg_key, 16);
-  memcpy (buffer + 16, auth_key, 32);
-  TGLC_sha1 (buffer, 48, hash);
-  memcpy (aes_key_raw, hash, 8);
-  memcpy (aes_iv, hash + 8, 12);
+  memcpy (buffer + 16, auth_key + x, 36);
+  TGLC_sha256 (buffer, 52, sha256_a);
 
-  memcpy (buffer, auth_key + 32, 16);
-  memcpy (buffer + 16, msg_key, 16);
-  memcpy (buffer + 32, auth_key + 48, 16);
-  TGLC_sha1 (buffer, 48, hash);
-  memcpy (aes_key_raw + 8, hash + 8, 12);
-  memcpy (aes_iv + 12, hash, 8);
+  memcpy (buffer, auth_key + 40 + x, 36);
+  memcpy (buffer + 36, msg_key, 16);
+  TGLC_sha256 (buffer, 52, sha256_b);
 
-  memcpy (buffer, auth_key + 64, 32);
-  memcpy (buffer + 32, msg_key, 16);
-  TGLC_sha1 (buffer, 48, hash);
-  memcpy (aes_key_raw + 20, hash + 4, 12);
-  memcpy (aes_iv + 20, hash + 16, 4);
+  memcpy (kr, sha256_a, 8);
+  memcpy (kr + 8, sha256_b + 8, 16);
+  memcpy (kr + 24, sha256_a + 24, 8);
+  memcpy (iv, sha256_b, 8);
+  memcpy (iv + 8, sha256_a + 8, 16);
+  memcpy (iv + 24, sha256_b + 24, 8);
 
-  memcpy (buffer, msg_key, 16);
-  memcpy (buffer + 16, auth_key + 96, 32);
-  TGLC_sha1 (buffer, 48, hash);
-  memcpy (aes_iv + 24, hash, 8);
-  
   if (encrypt) {
-    TGLC_aes_set_encrypt_key (aes_key_raw, 32*8, &aes_key);
+    TGLC_aes_set_encrypt_key (kr, 32*8, key);
   } else {
-    TGLC_aes_set_decrypt_key (aes_key_raw, 32*8, &aes_key);
+    TGLC_aes_set_decrypt_key (kr, 32*8, key);
   }
-  memset (aes_key_raw, 0, sizeof (aes_key_raw));
+  memset (kr, 0, sizeof (kr));
+  memset (sha256_a, 0, sizeof (sha256_a));
+  memset (sha256_b, 0, sizeof (sha256_b));
+  memset (buffer, 0, sizeof (buffer));
+}
+
+void tgl_init_aes_auth (const char auth_key[256], const char msg_key[16], int encrypt) {
+  tgl_init_aes_auth_ex (auth_key, msg_key, encrypt, &aes_key, aes_iv);
+}
+
+int tgl_mtproto2_encrypt_message (const char auth_key[256], struct encrypted_message *enc) {
+  const int MINSZ = offsetof (struct encrypted_message, message);
+  const int UNENCSZ = offsetof (struct encrypted_message, server_salt);
+  const int x = 0;
+
+  int enc_len = (MINSZ - UNENCSZ) + enc->msg_len;
+  assert (enc->msg_len >= 0 && enc->msg_len <= MAX_MESSAGE_INTS * 4 - 32 && !(enc->msg_len & 3));
+  int max_size = MAX_MESSAGE_INTS * 4 + (MINSZ - UNENCSZ);
+  int max_pad = max_size - enc_len;
+  if (max_pad > 1024) { max_pad = 1024; }
+
+  int pad_len = (16 - (enc_len & 15)) & 15;
+  if (pad_len < 12) { pad_len += 16; }
+  if (pad_len > max_pad) { return -1; }
+  int pad_choices = (max_pad - pad_len) / 16 + 1;
+  unsigned char rnd[4];
+  if (TGLC_rand_bytes (rnd, sizeof (rnd)) <= 0) { return -1; }
+  unsigned int r = (unsigned int)rnd[0] | ((unsigned int)rnd[1] << 8) | ((unsigned int)rnd[2] << 16) | ((unsigned int)rnd[3] << 24);
+  pad_len += (int)(r % (unsigned int)pad_choices) * 16;
+  assert (pad_len >= 12 && pad_len <= 1024 && ((enc_len + pad_len) & 15) == 0 && enc_len + pad_len <= max_size);
+  if (TGLC_rand_bytes ((unsigned char *)&enc->server_salt + enc_len, pad_len) <= 0) { return -1; }
+
+  unsigned char msg_key_large[32];
+  TGLC_sha256_ctx *h = TGLC_sha256_ctx_new ();
+  if (!h) { return -1; }
+  TGLC_sha256_ctx_update (h, (const unsigned char *)auth_key + 88 + x, 32);
+  TGLC_sha256_ctx_update (h, (const unsigned char *)&enc->server_salt, enc_len + pad_len);
+  TGLC_sha256_ctx_final (h, msg_key_large);
+  TGLC_sha256_ctx_free (h);
+  memcpy (enc->msg_key, msg_key_large + 8, 16);
+
+  TGLC_aes_key aes_key;
+  unsigned char aes_iv[32];
+  tgl_init_aes_auth_ex (auth_key, enc->msg_key, 1, &aes_key, aes_iv);
+  int res = tgl_pad_aes_encrypt_ex (&aes_key, aes_iv, (char *) &enc->server_salt, enc_len + pad_len, (char *) &enc->server_salt, max_size);
+  memset (&aes_key, 0, sizeof (aes_key));
+  memset (aes_iv, 0, sizeof (aes_iv));
+  return res;
+}
+
+int tgl_mtproto2_decrypt_message (const char auth_key[256], struct encrypted_message *enc, int len) {
+  const int MINSZ = offsetof (struct encrypted_message, message);
+  const int UNENCSZ = offsetof (struct encrypted_message, server_salt);
+  const int x = 8;
+
+  if (len < MINSZ || (len & 15) != (UNENCSZ & 15)) { return -1; }
+  int declen = len - UNENCSZ;
+  TGLC_aes_key aes_key;
+  unsigned char aes_iv[32];
+  tgl_init_aes_auth_ex (auth_key, enc->msg_key, 0, &aes_key, aes_iv);
+  int l = tgl_pad_aes_decrypt_ex (&aes_key, aes_iv, (char *)&enc->server_salt, declen, (char *)&enc->server_salt, declen);
+  memset (&aes_key, 0, sizeof (aes_key));
+  memset (aes_iv, 0, sizeof (aes_iv));
+  if (l != declen) { return -1; }
+
+  int msg_len = enc->msg_len;
+  int pad_len = len - MINSZ - msg_len;
+  if ((msg_len & 3) || msg_len <= 0 || msg_len > len - MINSZ || pad_len < 12 || pad_len > 1024) { return -1; }
+
+  unsigned char msg_key_large[32];
+  TGLC_sha256_ctx *h = TGLC_sha256_ctx_new ();
+  if (!h) { return -1; }
+  TGLC_sha256_ctx_update (h, (const unsigned char *)auth_key + 88 + x, 32);
+  TGLC_sha256_ctx_update (h, (const unsigned char *)&enc->server_salt, declen);
+  TGLC_sha256_ctx_final (h, msg_key_large);
+  TGLC_sha256_ctx_free (h);
+  if (memcmp (enc->msg_key, msg_key_large + 8, 16)) { return -1; }
+  return 0;
 }
 
 int tgl_pad_aes_encrypt (char *from, int from_len, char *to, int size) {
