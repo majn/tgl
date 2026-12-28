@@ -180,7 +180,15 @@ TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned 
 }
 
 void TGLC_aes_ctr_run (TGLC_aes_ctr_ctx *ctx, const unsigned char *in, unsigned char *out, size_t length) {
-  assert (gcry_cipher_encrypt (ctx->hd, out, length, in, length) == 0);
+  unsigned char tmp[4096];
+  while (length > 0) {
+    size_t chunk = length > sizeof (tmp) ? sizeof (tmp) : length;
+    memcpy (tmp, in, chunk);
+    assert (gcry_cipher_encrypt (ctx->hd, out, chunk, tmp, chunk) == 0);
+    in += chunk;
+    out += chunk;
+    length -= chunk;
+  }
 }
 
 void TGLC_aes_ctr_free (TGLC_aes_ctr_ctx *ctx) {
