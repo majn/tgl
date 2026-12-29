@@ -26,18 +26,18 @@ library can authenticate and talk to Telegram again:
 - Telegram SRP-2048 password check (`passwordKdfAlgo...ModPow`,
   `auth.checkPassword` with `InputCheckPasswordSRP`), plus password
   settings via `account.updatePasswordSettings`.
-- Current API schema (`scheme.tl` is layer 240, `invokeWithLayer(240)`).
+- Current API schema (`scheme.tl` is layer 239, `invokeWithLayer(239)`).
 - MTProto transports: abridged, intermediate, padded intermediate, full,
   and obfuscated variants of abridged/intermediate/padded intermediate.
 - OpenSSL 3 compatibility, gcrypt alternative, and native Apple
   CommonCrypto/CoreCrypto backend on macOS (system only, no third-party crypto
   dependencies; uses Apple's private CoreCrypto library).
 - Hand-written query, media, update and download paths re-audited for
-  layer 240 field layouts and file references.
+  layer 239 field layouts and file references.
 
 ## Current state
 
-`scheme.tl` is **Layer 240**. `encrypted_scheme.tl` / secret chats are
+`scheme.tl` is **Layer 239**. `encrypted_scheme.tl` / secret chats are
 still the legacy layer-17 implementation and are not functional: secret
 chat key-exchange entry points are stubs and encrypted media/actions are
 not implemented.
@@ -80,7 +80,7 @@ Verified against current Telegram servers:
   `messages.sendReaction` wrapper, `updateMessageReactions` is ignored.
 - Rich media and features outside the core chat path: polls, games,
   payments/stars/premium, stories, invoices, live streams, and many
-  newer layer-240 methods.
+  newer layer-239 methods.
 - Message entities beyond the basic set degrade to `unknown`.
 - Partial update coverage (reactions, many service/bot/premium updates).
 - The optional libevent adapter (`tgl-net.c`) has not been updated to the
@@ -91,7 +91,7 @@ Verified against current Telegram servers:
 
 ## Current versions
 
-- `scheme.tl`: Layer 240
+- `scheme.tl`: Layer 239
 - `encrypted_scheme.tl`: legacy Layer 17 (not functional)
 
 ### API, Protocol documentation
