@@ -19,6 +19,7 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
 #ifdef TGL_AVOID_OPENSSL
 
@@ -36,16 +37,11 @@
 #include "meta.h"
 #include "rand.h"
 
-#define AES_BLOCK_BITS 128
-#define AES_BLOCK_BYTES (AES_BLOCK_BITS/8)
-#define AES_KEY_BITS 256
-#define AES_KEY_BYTES (AES_KEY_BITS/8)
-
-typedef char check_struct_sizes[(sizeof (TGLC_aes_key) == AES_KEY_BYTES) - 1];
+#define AES_BLOCK_BYTES TGLC_AES_BLOCK_BYTES
 
 void TGLC_aes_set_encrypt_key (const unsigned char *userKey, const int bits, TGLC_aes_key *key) {
-  assert (bits == AES_KEY_BITS);
-  memcpy (key->_dummy, userKey, AES_KEY_BYTES);
+  ensure (bits == TGLC_AES_KEY_BYTES * 8);
+  memcpy (key->key, userKey, TGLC_AES_KEY_BYTES);
 }
 
 void TGLC_aes_set_decrypt_key (const unsigned char *userKey, const int bits, TGLC_aes_key *key) {
@@ -141,20 +137,20 @@ static gcry_error_t do_ige_decrypt (const unsigned char *in, unsigned char *out,
 
 /* Needs to be given an IV of length 2*AES_BLOCK_BYTES. */
 void TGLC_aes_ige_encrypt (const unsigned char *in, unsigned char *out, size_t length, const TGLC_aes_key *key, unsigned char *ivec, const int enc) {
-  assert (!(length % AES_BLOCK_BYTES));
+  ensure (!(length % AES_BLOCK_BYTES));
 
   /* Set it up. */
   gcry_cipher_hd_t cipher;
   gcry_error_t gcry_error = gcry_cipher_open (&cipher, GCRY_CIPHER_AES256, GCRY_CIPHER_MODE_ECB, 0);
-  assert (!gcry_error);
-  gcry_cipher_setkey (cipher, key->_dummy, AES_KEY_BYTES);
+  ensure (!gcry_error);
+  gcry_cipher_setkey (cipher, key->key, TGLC_AES_KEY_BYTES);
 
   if (enc) {
     gcry_error = do_ige_encrypt(in, out, length / AES_BLOCK_BYTES, cipher, ivec);
   } else {
     gcry_error = do_ige_decrypt(in, out, length / AES_BLOCK_BYTES, cipher, ivec);
   }
-  assert (!gcry_error);
+  ensure (!gcry_error);
 
   gcry_cipher_close(cipher);
 }
@@ -163,7 +159,7 @@ struct TGLC_aes_ctr_ctx {
   gcry_cipher_hd_t hd;
 };
 
-TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned char iv[16]) {
+TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[TGLC_AES_KEY_BYTES], const unsigned char iv[TGLC_AES_BLOCK_BYTES]) {
   TGLC_aes_ctr_ctx *ret = malloc (sizeof (*ret));
   if (!ret) { return NULL; }
   if (gcry_cipher_open (&ret->hd, GCRY_CIPHER_AES256, GCRY_CIPHER_MODE_CTR, 0) != 0) {
@@ -184,7 +180,7 @@ void TGLC_aes_ctr_run (TGLC_aes_ctr_ctx *ctx, const unsigned char *in, unsigned 
   while (length > 0) {
     size_t chunk = length > sizeof (tmp) ? sizeof (tmp) : length;
     memcpy (tmp, in, chunk);
-    assert (gcry_cipher_encrypt (ctx->hd, out, chunk, tmp, chunk) == 0);
+    ensure (gcry_cipher_encrypt (ctx->hd, out, chunk, tmp, chunk) == 0);
     in += chunk;
     out += chunk;
     length -= chunk;

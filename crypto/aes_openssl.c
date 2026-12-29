@@ -19,39 +19,32 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
-#if !defined(TGL_AVOID_OPENSSL) && !defined(TGL_USE_COMMONCRYPTO)
+#ifdef TGL_USE_OPENSSL
 
 #include <stdlib.h>
-#include <openssl/aes.h>
 #include <openssl/evp.h>
 
 #include "aes.h"
-#include "meta.h"
-
-typedef char check_struct_sizes[(sizeof (AES_KEY) == sizeof (TGLC_aes_key)) - 1];
-
-TGLC_WRAPPER_ASSOC(aes_key,AES_KEY)
 
 void TGLC_aes_set_encrypt_key (const unsigned char *userKey, const int bits, TGLC_aes_key *key) {
-  int success = AES_set_encrypt_key(userKey, bits, unwrap_aes_key (key));
-  assert (0 == success);
+  ensure (AES_set_encrypt_key (userKey, bits, &key->key) == 0);
 }
 
 void TGLC_aes_set_decrypt_key (const unsigned char *userKey, const int bits, TGLC_aes_key *key) {
-  int success = AES_set_decrypt_key(userKey, bits, unwrap_aes_key (key));
-  assert (0 == success);
+  ensure (AES_set_decrypt_key (userKey, bits, &key->key) == 0);
 }
 
 void TGLC_aes_ige_encrypt (const unsigned char *in, unsigned char *out, size_t length, const TGLC_aes_key *key, unsigned char *ivec, const int enc) {
-  AES_ige_encrypt (in, out, length, unwrap_aes_key (key), ivec, enc);
+  AES_ige_encrypt (in, out, length, &key->key, ivec, enc);
 }
 
 struct TGLC_aes_ctr_ctx {
   EVP_CIPHER_CTX *ctx;
 };
 
-TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned char iv[16]) {
+TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[TGLC_AES_KEY_BYTES], const unsigned char iv[TGLC_AES_BLOCK_BYTES]) {
   TGLC_aes_ctr_ctx *ret = malloc (sizeof (*ret));
   if (!ret) { return NULL; }
   ret->ctx = EVP_CIPHER_CTX_new ();
@@ -68,8 +61,8 @@ void TGLC_aes_ctr_run (TGLC_aes_ctr_ctx *ctx, const unsigned char *in, unsigned 
   while (length) {
     int chunk = length > (1 << 30) ? (1 << 30) : (int)length;
     int out_len = 0;
-    assert (EVP_EncryptUpdate (ctx->ctx, out, &out_len, in, chunk) == 1);
-    assert (out_len == chunk);
+    ensure (EVP_EncryptUpdate (ctx->ctx, out, &out_len, in, chunk) == 1);
+    ensure (out_len == chunk);
     in += chunk;
     out += chunk;
     length -= (size_t)chunk;

@@ -23,6 +23,7 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,13 +31,7 @@
 
 #include "tl-parser.h"
 
-#include <unistd.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-
 #include <signal.h>
-#include "config.h"
 
 #ifdef HAVE_EXECINFO_H
 #include <execinfo.h>
@@ -56,25 +51,20 @@ void usage (void) {
 }
 
 int vkext_write (const char *filename) {
-  int f = open (filename, O_CREAT | O_WRONLY | O_TRUNC, 0640);
-  assert (f >= 0);
+  FILE *f = fopen (filename, "wb");
+  assert (f);
   write_types (f);
-  close (f);
+  fclose (f);
   return 0;
 }
 
-void logprintf (const char *format, ...) __attribute__ ((format (printf, 1, 2)));
-void logprintf (const char *format __attribute__ ((unused)), ...) {
+void logprintf (const char *format, ...);
+void logprintf (const char *format, ...) {
+  (void) format;
   va_list ap;
   va_start (ap, format);
   vfprintf (stderr, format, ap);
   va_end (ap);
-}
-
-void hexdump (int *in_ptr, int *in_end) {
-  int *ptr = in_ptr;
-  while (ptr < in_end) { printf (" %08x", *(ptr ++)); }
-  printf ("\n");
 }
 
 #ifdef HAVE_EXECINFO_H
@@ -85,24 +75,20 @@ void print_backtrace (void) {
 }
 #else
 void print_backtrace (void) {
-  if (write (1, "No libexec. Backtrace disabled\n", 32) < 0) {
-    // Sad thing
-  }
+  fputs ("No libexec. Backtrace disabled\n", stderr);
 }
 #endif
 
-void sig_segv_handler (int signum __attribute__ ((unused))) {
-  if (write (1, "SIGSEGV received\n", 18) < 0) { 
-    // Sad thing
-  }
+void sig_segv_handler (int signum) {
+  (void) signum;
+  fputs ("SIGSEGV received\n", stderr);
   print_backtrace ();
   exit (EXIT_FAILURE);
 }
 
-void sig_abrt_handler (int signum __attribute__ ((unused))) {
-  if (write (1, "SIGABRT received\n", 18) < 0) { 
-    // Sad thing
-  }
+void sig_abrt_handler (int signum) {
+  (void) signum;
+  fputs ("SIGABRT received\n", stderr);
   print_backtrace ();
   exit (EXIT_FAILURE);
 }
@@ -112,7 +98,7 @@ int main (int argc, char **argv) {
   signal (SIGABRT, sig_abrt_handler);
   int i;
   char *vkext_file = 0;
-  while ((i = getopt (argc, argv, "Ehve:w:")) != -1) {
+  while ((i = tgl_getopt (argc, argv, "Ehve:w:")) != -1) {
     switch (i) {
     case 'E':
       output_expressions++;
@@ -121,20 +107,21 @@ int main (int argc, char **argv) {
       usage ();
       return 2;
     case 'e':
-      vkext_file = optarg;
+      vkext_file = tgl_optarg;
       break;
     case 'v':
       verbosity++;
       break;
+    case 'w':
+      break;
     }
   }
 
-  if (argc != optind + 1) {
+  if (argc != tgl_optind + 1) {
     usage ();
   }
- 
 
-  struct parse *P = tl_init_parse_file (argv[optind]);
+  struct parse *P = tl_init_parse_file (argv[tgl_optind]);
   if (!P) {
     return 0;
   }

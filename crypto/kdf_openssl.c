@@ -17,8 +17,9 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
-#if !defined(TGL_AVOID_OPENSSL) && !defined(TGL_USE_COMMONCRYPTO)
+#ifdef TGL_USE_OPENSSL
 
 #include <assert.h>
 #include <openssl/evp.h>
@@ -29,7 +30,7 @@ void TGLC_pbkdf2_hmac_sha512 (const unsigned char *password, size_t password_len
                               const unsigned char *salt, size_t salt_len,
                               unsigned long iterations,
                               unsigned char *out, size_t out_len) {
-  assert (PKCS5_PBKDF2_HMAC ((const char *)password, (int)password_len, salt, (int)salt_len,
+  ensure (PKCS5_PBKDF2_HMAC ((const char *)password, (int)password_len, salt, (int)salt_len,
                              (int)iterations, EVP_sha512 (), (int)out_len, out) == 1);
 }
 

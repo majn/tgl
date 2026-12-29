@@ -19,6 +19,7 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
 #ifdef TGL_AVOID_OPENSSL
 
@@ -47,7 +48,7 @@ void TGLC_bn_ctx_free (TGLC_bn_ctx* ctx) {
 TGLC_bn *TGLC_bn_new (void) {
   // TODO: Determine how many bits should be pre-allocated.
   TGLC_bn *ret = wrap_bn (gcry_mpi_new (2048));
-  assert (ret);
+  ensure (ret);
   return ret;
 }
 
@@ -66,10 +67,10 @@ int TGLC_bn_cmp (const TGLC_bn *a, const TGLC_bn *b) {
 }
 
 int TGLC_bn_is_prime (const TGLC_bn *a, int checks, void (*callback) (int, int, void *), TGLC_bn_ctx *ctx, void *cb_arg) {
-  assert (0 == checks);
-  assert (NULL == callback);
+  ensure (0 == checks);
+  ensure (NULL == callback);
   (void) ctx;
-  assert (NULL == cb_arg);
+  ensure (NULL == cb_arg);
   /* Second argument is ignored.
    * No really, here's what libgcrypt's source does:
    * (void)flags; */
@@ -81,15 +82,15 @@ int TGLC_bn_is_prime (const TGLC_bn *a, int checks, void (*callback) (int, int, 
 int TGLC_bn_bn2bin (const TGLC_bn *a, unsigned char *to) {
   const unsigned long num_bytes = TGLC_bn_num_bytes (a);
   gcry_error_t gcry_error = gcry_mpi_print (GCRYMPI_FMT_USG, to, num_bytes, NULL, unwrap_bn (a));
-  assert (!gcry_error);
+  ensure (!gcry_error);
   return num_bytes;
 }
 
 TGLC_bn *TGLC_bn_bin2bn(const unsigned char *s, int len, TGLC_bn *ret) {
   gcry_mpi_t ret_ptr = NULL;
   gcry_error_t gcry_error = gcry_mpi_scan (&ret_ptr, GCRYMPI_FMT_USG, s, len, NULL);
-  assert (!gcry_error);
-  assert (ret_ptr);
+  ensure (!gcry_error);
+  ensure (ret_ptr);
 
   if (!ret) {
     return wrap_bn (ret_ptr);
@@ -100,14 +101,14 @@ TGLC_bn *TGLC_bn_bin2bn(const unsigned char *s, int len, TGLC_bn *ret) {
 }
 
 int TGLC_bn_set_word (TGLC_bn *a, unsigned long w) {
-  assert (a);
+  ensure (a);
   gcry_mpi_set_ui (unwrap_bn (a), w);
   return 1;
 }
 
 unsigned long TGLC_bn_get_word (const TGLC_bn *a) {
   const unsigned long num_bytes = TGLC_bn_num_bytes (a);
-  assert (sizeof (unsigned long) >= num_bytes);
+  ensure (sizeof (unsigned long) >= num_bytes);
   unsigned char tmp[sizeof (unsigned long)];
   memset (tmp, 0, sizeof (unsigned long));
   TGLC_bn_bn2bin (a, tmp + sizeof (unsigned long) - num_bytes);

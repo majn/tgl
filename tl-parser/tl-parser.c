@@ -24,22 +24,17 @@
 
 #define _FILE_OFFSET_BITS 64
 #include "config.h"
-
-#include <unistd.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
+#include "tools.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
 #include <string.h>
 #include <time.h>
 #include <zlib.h>
-#include "portable_endian.h"
+#include "crypto/rand.h"
 #include "tl-parser-tree.h"
 #include "tl-parser.h"
 #include "tl-tl.h"
-#include "config.h"
 
 extern int verbosity;
 extern int schema_version;
@@ -50,18 +45,16 @@ int total_types_num;
 int total_constructors_num;
 int total_functions_num;
 
+static int tgl_parse_priority (void) {
+  unsigned char b[4];
+  if (TGLC_rand_bytes (b, sizeof (b)) <= 0) {
+    abort ();
+  }
+  return (int) ((((unsigned int) b[0] << 24) | ((unsigned int) b[1] << 16) |
+                 ((unsigned int) b[2] << 8) | (unsigned int) b[3]) & 0x7fffffffU);
+}
 
-/*char *tstrdup (const char *s) {
-  assert (s);
-  char *r = talloc (strlen (s) + 1);
-  memcpy (r, s, strlen (s) + 1);
-  return r;
-}*/
 
-#define talloc(a) malloc(a)
-#define tfree(a,b) free (a)
-#define talloc0(a) calloc(a,1)
-#define tstrdup(a) strdup(a)
 
 typedef char error_int_must_be_4_byte[(sizeof (int) == 4) ? 1 : -1];
 typedef char error_long_long_must_be_8_byte[(sizeof (long long) == 8) ? 1 : -1];
@@ -241,8 +234,16 @@ char *parse_lex (void) {
     parse.lex.len = 1;
     parse.lex.type = lex_char;   
     return (parse.lex.ptr = p);
-  case 'a'...'z':
-  case 'A'...'Z':
+  case 'a': case 'b': case 'c': case 'd': case 'e': case 'f':
+  case 'g': case 'h': case 'i': case 'j': case 'k': case 'l':
+  case 'm': case 'n': case 'o': case 'p': case 'q': case 'r':
+  case 's': case 't': case 'u': case 'v': case 'w': case 'x':
+  case 'y': case 'z':
+  case 'A': case 'B': case 'C': case 'D': case 'E': case 'F':
+  case 'G': case 'H': case 'I': case 'J': case 'K': case 'L':
+  case 'M': case 'N': case 'O': case 'P': case 'Q': case 'R':
+  case 'S': case 'T': case 'U': case 'V': case 'W': case 'X':
+  case 'Y': case 'Z':
     parse.lex.flags = 0;
     if (is_uletter (curch)) {
       while (is_ident_char (nextch ()));
@@ -305,7 +306,8 @@ char *parse_lex (void) {
     parse.lex.len = parse.text + parse.pos - p;
     parse.lex.type = lex_lc_ident;
     return (parse.lex.ptr = p);
-  case '0'...'9':
+  case '0': case '1': case '2': case '3': case '4':
+  case '5': case '6': case '7': case '8': case '9':
     while (is_digit (nextch ()));
     parse.lex.len = parse.text + parse.pos - p;
     parse.lex.type = lex_num;
@@ -331,21 +333,24 @@ int expect (char *s) {
 }
 
 struct parse *tl_init_parse_file (const char *fname) {
-  int fd = open (fname, O_RDONLY);
-  if (fd < 0) {
-    fprintf (stderr, "Error %m\n");
+  FILE *f = fopen (fname, "rb");
+  if (!f) {
+    fprintf (stderr, "Error %s\n", strerror (errno));
     assert (0);
     return 0;
   }
-  long long size = lseek (fd, 0, SEEK_END);
+  fseek (f, 0, SEEK_END);
+  long long size = ftell (f);
   if (size <= 0) {
     fprintf (stderr, "size is %lld. Too small.\n", size);
+    fclose (f);
     return 0;
   }
   static struct parse save;
   save.text = talloc (size);
-  lseek (fd, 0, SEEK_SET);
-  save.len = read (fd, save.text, size);
+  rewind (f);
+  save.len = (int) fread (save.text, 1, (size_t) size, f);
+  fclose (f);
   assert (save.len == size);
   save.pos = 0;
   save.line = 0;
@@ -356,7 +361,7 @@ struct parse *tl_init_parse_file (const char *fname) {
   return &save;
 }
 
-#define PARSE_INIT(_type) struct parse save = save_parse (); struct tree *T = tree_alloc (); T->type = (_type); T->lex_line = parse.line; T->lex_line_pos = parse.line_pos; struct tree *S __attribute__ ((unused));
+#define PARSE_INIT(_type) struct parse save = save_parse (); struct tree *T = tree_alloc (); T->type = (_type); T->lex_line = parse.line; T->lex_line_pos = parse.line_pos; struct tree *S TGL_UNUSED;
 #define PARSE_FAIL load_parse (save); tree_delete (T); return 0;
 #define PARSE_OK return T;
 #define PARSE_TRY_PES(x) if (!(S = x ())) { PARSE_FAIL; } { tree_add_child (T, S); }
@@ -930,7 +935,7 @@ void tl_set_var_value (struct tree_var_value **T, struct tl_combinator_tree *var
   if (tree_lookup_var_value (*T, t).ptr) {
     *T = tree_delete_var_value (*T, t);
   }
-  *T = tree_insert_var_value (*T, t, lrand48 ());
+  *T = tree_insert_var_value (*T, t, tgl_parse_priority ());
 }
 
 void tl_set_var_value_num (struct tree_var_value **T, struct tl_combinator_tree *var, struct tl_combinator_tree *value, long long num_value) {
@@ -938,7 +943,7 @@ void tl_set_var_value_num (struct tree_var_value **T, struct tl_combinator_tree 
   if (tree_lookup_var_value (*T, t).ptr) {
     *T = tree_delete_var_value (*T, t);
   }
-  *T = tree_insert_var_value (*T, t, lrand48 ());
+  *T = tree_insert_var_value (*T, t, tgl_parse_priority ());
 }
 
 struct tl_combinator_tree *tl_get_var_value (struct tree_var_value **T, struct tl_combinator_tree *var) {
@@ -975,7 +980,7 @@ int tl_add_field (char *id) {
   if (tree_lookup_tl_field (fields[namespace_level], id)) {
     return 0;
   }
-  fields[namespace_level] = tree_insert_tl_field (fields[namespace_level], id, lrand48 ());
+  fields[namespace_level] = tree_insert_tl_field (fields[namespace_level], id, tgl_parse_priority ());
   return 1;
 }
 
@@ -993,7 +998,7 @@ struct tl_var *tl_add_var (char *id, struct tl_combinator_tree *ptr, int type) {
   if (tree_lookup_tl_var (vars[namespace_level], v)) {
     return 0;
   }
-  vars[namespace_level] = tree_insert_tl_var (vars[namespace_level], v, lrand48 ());
+  vars[namespace_level] = tree_insert_tl_var (vars[namespace_level], v, tgl_parse_priority ());
   if (type) {
     last_num_var[namespace_level] = v;
   }
@@ -1084,7 +1089,7 @@ struct tl_type *tl_add_type (const char *_id, int len, int params_num, long long
     t->flags |= 4;
     t->params_num = -1;
   }
-  tl_type_tree = tree_insert_tl_type (tl_type_tree, t, lrand48 ());
+  tl_type_tree = tree_insert_tl_type (tl_type_tree, t, tgl_parse_priority ());
   total_types_num ++;
   return t;
 }
@@ -1176,7 +1181,7 @@ struct tl_constructor *tl_add_constructor (struct tl_type *a, const char *_id, i
   assert (a->constructors);
   a->constructors[a->constructors_num ++] = t;
   if (*id != '_') {
-    tl_constructor_tree = tree_insert_tl_constructor (tl_constructor_tree, t, lrand48 ());
+    tl_constructor_tree = tree_insert_tl_constructor (tl_constructor_tree, t, tgl_parse_priority ());
   } else {
     a->flags |= FLAG_DEFAULT_CONSTRUCTOR;
   }
@@ -1232,7 +1237,7 @@ struct tl_constructor *tl_add_function (struct tl_type *a, const char *_id, int 
   }
 
   t->left = t->right = 0;
-  tl_function_tree = tree_insert_tl_constructor (tl_function_tree, t, lrand48 ());
+  tl_function_tree = tree_insert_tl_constructor (tl_function_tree, t, tgl_parse_priority ());
   total_functions_num ++;
   return t;
 }
@@ -1903,7 +1908,7 @@ struct tl_combinator_tree *tl_parse_args134 (struct tree *T) {
       char *name = S->data;
       static char s[21];
       if (!name) {
-        sprintf (s, "%lld", lrand48 () * (1ll << 32) + lrand48 ());
+        sprintf (s, "%lld", ((long long) tgl_parse_priority () << 32) | (unsigned) tgl_parse_priority ());
         name = s;  // will be strdup'd, so reference-to-stack is fine.
       }
       struct tl_var *v = tl_add_var (name, S, tt);
@@ -2722,17 +2727,17 @@ struct tl_program *tl_parse (struct tree *T) {
   return tl_program_cur;
 }
 
-int __f;
+FILE *__f;
 int num = 0;
 
 void wint (int a) {
 //  printf ("%d ", a);
-  a = htole32 (a);
-  assert (write (__f, &a, 4) == 4);
+  a = tgl_htole32 (a);
+  assert (fwrite (&a, 1, 4, __f) == 4);
 }
 
 void wdata (const void *x, int len) {
-  assert (write (__f, x, len) == len);
+  assert (fwrite (x, 1, len, __f) == (size_t) len);
 }
 
 void wstr (const char *s) {
@@ -2741,7 +2746,7 @@ void wstr (const char *s) {
     int x = strlen (s);
     if (x <= 254) {
       unsigned char x_c = (unsigned char)x;
-      assert (write (__f, &x_c, 1) == 1);
+      assert (fwrite (&x_c, 1, 1, __f) == 1);
     } else {
       fprintf (stderr, "String is too big...\n");
       assert (0);
@@ -2761,8 +2766,8 @@ void wstr (const char *s) {
 
 void wll (long long a) {
 //  printf ("%lld ", a);
-  a = htole64 (a);
-  assert (write (__f, &a, 8) == 8);
+  a = tgl_htole64 (a);
+  assert (fwrite (&a, 1, 8, __f) == 8);
 }
 
 int count_list_size (struct tl_combinator_tree *T) {
@@ -2995,7 +3000,7 @@ void write_type_constructors (struct tl_type *t) {
   }
 }
 
-void write_types (int f) {
+void write_types (FILE *f) {
   __f = f;
   wint (TLS_SCHEMA_V2);
   wint (0);

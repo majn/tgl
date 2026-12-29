@@ -19,6 +19,7 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
 #ifdef TGL_AVOID_OPENSSL
 
@@ -26,7 +27,6 @@
 
 #include "meta.h"
 #include "rsa_pem.h"
-#include "../tools.h" /* talloc */
 
 struct TGLC_rsa {
   TGLC_bn *n;
@@ -34,12 +34,12 @@ struct TGLC_rsa {
 };
 
 TGLC_rsa *TGLC_rsa_new (unsigned long e, int n_bytes, const unsigned char *n) {
-  assert (n_bytes > 0 && n_bytes < 5000);
+  ensure (n_bytes > 0 && n_bytes < 5000);
   TGLC_rsa *ret = talloc (sizeof (TGLC_rsa));
   ret->e = TGLC_bn_new ();
   TGLC_bn_set_word (ret->e, e);
   ret->n = TGLC_bn_bin2bn (n, n_bytes, NULL);
-  assert (n_bytes == TGLC_bn_num_bytes (ret->n));
+  ensure (n_bytes == TGLC_bn_num_bytes (ret->n));
   return ret;
 }
 

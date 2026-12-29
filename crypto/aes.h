@@ -25,15 +25,19 @@
 
 #include "config.h"
 
+#define TGLC_AES_KEY_BYTES 32
+#define TGLC_AES_BLOCK_BYTES 16
+
+#if defined(TGL_USE_OPENSSL)
+#include <openssl/aes.h>
 typedef struct TGLC_aes_key {
-  char _dummy[
-#if defined(TGL_AVOID_OPENSSL) || defined(TGL_USE_COMMONCRYPTO)
-              32
-#else
-              244
-#endif
-              ];
+  AES_KEY key;
 } TGLC_aes_key;
+#else
+typedef struct TGLC_aes_key {
+  unsigned char key[TGLC_AES_KEY_BYTES];
+} TGLC_aes_key;
+#endif
 
 void TGLC_aes_set_encrypt_key (const unsigned char *userKey, const int bits, TGLC_aes_key *key);
 void TGLC_aes_set_decrypt_key (const unsigned char *userKey, const int bits, TGLC_aes_key *key);
@@ -41,7 +45,7 @@ void TGLC_aes_ige_encrypt (const unsigned char *in, unsigned char *out, size_t l
 
 typedef struct TGLC_aes_ctr_ctx TGLC_aes_ctr_ctx;
 
-TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[32], const unsigned char iv[16]);
+TGLC_aes_ctr_ctx *TGLC_aes_ctr_new (const unsigned char key[TGLC_AES_KEY_BYTES], const unsigned char iv[TGLC_AES_BLOCK_BYTES]);
 void TGLC_aes_ctr_run (TGLC_aes_ctr_ctx *ctx, const unsigned char *in, unsigned char *out, size_t length);
 void TGLC_aes_ctr_free (TGLC_aes_ctr_ctx *ctx);
 

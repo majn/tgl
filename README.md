@@ -29,9 +29,10 @@ library can authenticate and talk to Telegram again:
 - Current API schema (`scheme.tl` is layer 239, `invokeWithLayer(239)`).
 - MTProto transports: abridged, intermediate, padded intermediate, full,
   and obfuscated variants of abridged/intermediate/padded intermediate.
-- OpenSSL 3 compatibility, gcrypt alternative, and native Apple
+- OpenSSL 3 compatibility, gcrypt alternative, native Apple
   CommonCrypto/CoreCrypto backend on macOS (system only, no third-party crypto
-  dependencies; uses Apple's private CoreCrypto library).
+  dependencies; uses Apple's private CoreCrypto library), and a Windows MSVC
+  backend using CNG (BCrypt) plus libtommath for integer arithmetic.
 - Hand-written query, media, update and download paths re-audited for
   layer 239 field layouts and file references.
 
@@ -86,8 +87,8 @@ Verified against current Telegram servers:
 - The optional libevent adapter (`tgl-net.c`) has not been updated to the
   new transport/packet-send path; current live testing uses the custom
   net/timer callbacks.
-- Windows CNG backend is not implemented; macOS uses CommonCrypto
-  automatically.
+- Windows uses the CMake build with either the OpenSSL or CNG backend; it is
+  not covered by CI yet.
 
 ## Current versions
 
@@ -106,26 +107,54 @@ Clone this GitHub repository with `--recursive` parameter to clone submodules.
 
      git clone --recursive https://github.com/SpectrumIM/tgl.git && cd tgl
 
+The build uses CMake 3.20 or newer. `TGL_CRYPTO` selects the crypto backend
+(`AUTO`, `OPENSSL`, `CNG`, `GCRYPT`, `COMMONCRYPTO`); `AUTO` picks
+CommonCrypto on macOS, OpenSSL or gcrypt on other systems, and CNG when
+libtommath is found on MSVC or OpenSSL otherwise.
+
 #### macOS
 
-No third-party crypto libraries are needed: configure automatically uses the
+No third-party crypto libraries are needed: the default backend uses the
 system CommonCrypto and private CoreCrypto libraries plus system zlib.
 
-     ./configure
-     make
+     cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+     cmake --build build --parallel
+     ctest --test-dir build --output-on-failure
 
 #### Linux and BSDs
 
-Install libs: openssl (OpenSSL 3 is supported), zlib.
-Add `--with-openssl=/path/to/openssl` if OpenSSL is not in the compiler's
-default search paths. If you want to use the provided libevent net/timers,
-install libevent and add `--enable-libevent`.
+Install OpenSSL (OpenSSL 3 is supported), zlib and CMake.
+
+     cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTGL_CRYPTO=OPENSSL
+     cmake --build build --parallel
+     ctest --test-dir build --output-on-failure
 
 You can avoid the OpenSSL dependency by installing gcrypt
 (`libgcrypt20-dev` on Debian/Ubuntu) and configuring with
-`--disable-openssl`.
+`-DTGL_CRYPTO=GCRYPT`.
 
-Then:
+#### Windows (MSVC)
 
-     ./configure
-     make
+Run CMake from an x64 or x86 Native Tools Command Prompt and pass the
+dependency prefix explicitly with `CMAKE_PREFIX_PATH`, `ZLIB_ROOT`, or
+`TOMMATH_DIR`. Ninja is recommended for parallel builds.
+
+Using the native CNG (BCrypt) backend with libtommath for big integer
+arithmetic:
+
+     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo ^
+           -DTGL_CRYPTO=CNG ^
+           -DCMAKE_PREFIX_PATH=C:/path/to/deps ^
+           -DTOMMATH_DIR=C:/path/to/tommath
+     cmake --build build
+     ctest --test-dir build --output-on-failure
+
+`TOMMATH_DIR` may contain `tommath.h` in `include\` and `tommath.lib` in
+`lib\`, or libtommath can be found through `CMAKE_PREFIX_PATH` or vcpkg.
+
+Using the OpenSSL backend instead:
+
+     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo ^
+           -DTGL_CRYPTO=OPENSSL -DCMAKE_PREFIX_PATH=C:/path/to/openssl
+     cmake --build build
+     ctest --test-dir build --output-on-failure

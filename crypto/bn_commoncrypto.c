@@ -17,6 +17,7 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
 #ifdef TGL_USE_COMMONCRYPTO
 
@@ -212,7 +213,7 @@ void TGLC_bn_mul (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b, TGLC_bn_ctx *c
   }
   int na = (abits + 63) / 64;
   int nb = (bbits + 63) / 64;
-  assert (na + nb <= BN_UNITS);
+  ensure (na + nb <= BN_UNITS);
   cc_unit tmp[BN_UNITS];
   memset (tmp, 0, sizeof (tmp));
   int i, j;

@@ -25,26 +25,18 @@
 
 #define	_FILE_OFFSET_BITS	64
 
+#include "tools.h"
 #include <assert.h>
 #include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/types.h>
-#ifdef WIN32
-#include <winsock2.h>
-#else
-#include <netdb.h>
-#endif
 
 #include "crypto/aes.h"
 #include "crypto/rand.h"
 #include "crypto/sha.h"
 
 #include "mtproto-common.h"
-#include "tools.h"
 
 #ifdef __APPLE__
 #include <mach/clock.h>
@@ -53,9 +45,6 @@
 
 #include <errno.h>
 
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
 
 static int __packet_buffer[PACKET_BUFFER_SIZE + 16];
 int *tgl_packet_ptr;
@@ -64,56 +53,6 @@ int *tgl_packet_buffer = __packet_buffer + 16;
 static long long rsa_encrypted_chunks, rsa_decrypted_chunks;
 
 //int verbosity;
-
-#ifndef WIN32
-static int get_random_bytes (struct tgl_state *TLS, unsigned char *buf, int n) {
-  int r = 0, h = open ("/dev/random", O_RDONLY | O_NONBLOCK);
-  if (h >= 0) {
-    r = read (h, buf, n);
-    if (r > 0) {
-      vlogprintf (E_DEBUG, "added %d bytes of real entropy to secure random numbers seed\n", r);
-    } else {
-      r = 0;
-    }
-    close (h);
-  }
-
-  if (r < n) {
-    h = open ("/dev/urandom", O_RDONLY);
-    if (h < 0) {
-      return r;
-    }
-    int s = read (h, buf + r, n - r);
-    close (h);
-    if (s > 0) {
-      r += s;
-    }
-  }
-
-  if (r >= (int) sizeof (long)) {
-    *(long *)buf ^= lrand48 ();
-    srand48 (*(long *)buf);
-  }
-
-  return r;
-}
-#else
-static HCRYPTPROV hCryptoServiceProvider = 0;
-static int get_random_bytes (struct tgl_state *TLS, unsigned char *buf, int n) {
-	if (hCryptoServiceProvider == 0) {
-		/* Crypto init */
-		CryptAcquireContextA(&hCryptoServiceProvider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
-	}
-	
-	if (!CryptGenRandom(hCryptoServiceProvider, n, buf)) {
-		return -1;
-	}
-    
-	
-	return n;
-}
-#endif
-
 
 /* RDTSC */
 #if defined(__i386__)
@@ -140,32 +79,26 @@ void tgl_prng_seed (struct tgl_state *TLS, const char *password_filename, int pa
   unsigned long long r = rdtsc ();
   TGLC_rand_add (&r, 8, 4.0);
 #endif
-  unsigned short p = getpid ();
+  unsigned short p = (unsigned short) tgl_getpid ();
   TGLC_rand_add (&p, sizeof (p), 0.0);
-#ifndef WIN32
-  p = getppid ();
+#ifndef _WIN32
+  p = (unsigned short) getppid ();
   TGLC_rand_add (&p, sizeof (p), 0.0);
 #endif
-  unsigned char rb[32];
-  int s = get_random_bytes (TLS, rb, 32);
-  if (s > 0) {
-    TGLC_rand_add (rb, s, s);
-  }
-  memset (rb, 0, sizeof (rb));
   if (password_filename && password_length > 0) {
-    int fd = open (password_filename, O_RDONLY | O_BINARY);
-    if (fd < 0) {
+    FILE *f = fopen (password_filename, "rb");
+    if (!f) {
       vlogprintf (E_WARNING, "Warning: fail to open password file - \"%s\", %s.\n", password_filename, strerror(errno));
     } else {
       unsigned char *a = talloc0 (password_length);
-      int l = read (fd, a, password_length);
-      if (l < 0) {
+      int l = (int) fread (a, 1, password_length, f);
+      if (ferror (f)) {
         vlogprintf (E_WARNING, "Warning: fail to read password file - \"%s\", %s.\n", password_filename, strerror(errno));
       } else {
         vlogprintf (E_DEBUG, "read %d bytes from password file.\n", l);
         TGLC_rand_add (a, l, l);
       }
-      close (fd);
+      fclose (f);
       tfree_secure (a, password_length);
     }
   }

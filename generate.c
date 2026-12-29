@@ -24,12 +24,12 @@
 #define _GNU_SOURCE
 
 #include "config.h"
+#include "tools.h"
 #include <stdio.h>
 #include <signal.h>
 #ifdef HAVE_EXECINFO_H
 #include <execinfo.h>
 #endif
-#include <unistd.h>
 #include <stdlib.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -37,32 +37,6 @@
 #include <assert.h>
 #include <string.h>
 #include <errno.h>
-
-#if defined(_MSC_VER) || defined(__MINGW32__)
-
-/* Find the length of STRING, but scan at most MAXLEN characters.
-   If no '\0' terminator is found in that many characters, return MAXLEN.  */
-size_t strnlen (const char *string, size_t maxlen)
-{
-  const char *end = memchr (string, '\0', maxlen);
-  return end ? (size_t)(end - string) : maxlen;
-}
-
-char *strndup (const char *s, size_t n) {
-  size_t len = strnlen (s, n);
-  char *new = malloc (len + 1);
-
-  if (new == NULL)
-    return NULL;
-
-  new[len] = '\0';
-  return memcpy (new, s, len);
-}
-
-#define INT64_PRINTF_MODIFIER "I64"
-#else
-#define INT64_PRINTF_MODIFIER "ll"
-#endif
 
 #include "tl-parser/tl-tl.h"
 #include "generate.h"
@@ -194,7 +168,7 @@ char *get_string (void) {
   buf_ptr += tlen / 4;
   assert (buf_ptr <= buf_end);
   
-  char *r = strndup (res, len);
+  char *r = tstrndup (res, len);
   assert (r);
   return r;
 }
@@ -2276,7 +2250,7 @@ struct tl_combinator *read_combinators (int v) {
   struct tl_combinator *c = malloc0 (sizeof (*c));
   c->name = get_int ();
   c->id = get_string ();
-  c->print_id = strdup (gen_print_id (c->id));
+  c->print_id = tstrdup (gen_print_id (c->id));
   assert (c->print_id);
   //char *s = c->id;
   //while (*s) { if (*s == '.') { *s = '_'; } ; s ++;}
@@ -2302,7 +2276,7 @@ struct tl_type *read_types (void) {
   struct tl_type *t = malloc0 (sizeof (*t));
   t->name = get_int ();
   t->id = get_string ();
-  t->print_id = strdup (gen_print_id (t->id));
+  t->print_id = tstrdup (gen_print_id (t->id));
   assert (t->print_id);
   
   t->constructors_num = get_int ();
@@ -2584,8 +2558,10 @@ void gen_types_header (void) {
       continue;
     }
     int j;
+    int any_member = 0;
     if (tps[i]->constructors_num > 1) {
       printf ("  unsigned magic;\n");
+      any_member = 1;
     }
     for (j = 0; j < tps[i]->constructors_num; j++) {
       struct tl_combinator *c = tps[i]->constructors[j];
@@ -2609,6 +2585,7 @@ void gen_types_header (void) {
     
         printf ("  ");
         print_c_type_name (c->args[k]->type, "  ", 1);
+        any_member = 1;
 
         if (!c->args[k]->id || !strlen (c->args[k]->id)) {          
           assert (!j);
@@ -2618,6 +2595,9 @@ void gen_types_header (void) {
           printf ("%s;\n", safe_field_name (c->args[k]->id));
         }
       }
+    }
+    if (!any_member) {
+      printf ("  char _dummy;\n");
     }
     printf ("};\n");
   }
@@ -2981,8 +2961,9 @@ void usage (void) {
   exit (2);
 }
 
-void logprintf (const char *format, ...) __attribute__ ((format (printf, 1, 2)));
-void logprintf (const char *format __attribute__ ((unused)), ...) {
+void logprintf (const char *format, ...);
+void logprintf (const char *format, ...) {
+  (void) format;
 }
 /*
 void hexdump (int *in_ptr, int *in_end) {
@@ -2999,53 +2980,29 @@ void print_backtrace (void) {
 }
 #else
 void print_backtrace (void) {
-  if (write (1, "No libexec. Backtrace disabled\n", 32) < 0) {
-    // Sad thing
-  }
+  fputs ("No libexec. Backtrace disabled\n", stderr);
 }
 #endif
 
-void sig_segv_handler (int signum __attribute__ ((unused))) {
-  if (write (1, "SIGSEGV received\n", 18) < 0) { 
-    // Sad thing
-  }
+void sig_segv_handler (int signum) {
+  (void) signum;
+  fputs ("SIGSEGV received\n", stderr);
   print_backtrace ();
   exit (EXIT_FAILURE);
 }
 
-void sig_abrt_handler (int signum __attribute__ ((unused))) {
-  if (write (1, "SIGABRT received\n", 18) < 0) { 
-    // Sad thing
-  }
+void sig_abrt_handler (int signum) {
+  (void) signum;
+  fputs ("SIGABRT received\n", stderr);
   print_backtrace ();
   exit (EXIT_FAILURE);
 }
-
-static int read_all (int fd, void *buf, size_t len) {
-	unsigned int rs = 0;
-	while(rs < len) {
-		int rval = read (fd, buf + rs, len - rs);
-		if (rval == 0) {
-			break;
-    }
-		if (rval < 0) {
-			return rval;
-    }
-
-		rs += rval;
-	}
-	return rs;
-}
-
-#ifndef O_BINARY 
-#define O_BINARY 0 
-#endif
 
 int main (int argc, char **argv) {
   signal (SIGSEGV, sig_segv_handler);
   signal (SIGABRT, sig_abrt_handler);
   int i;
-  while ((i = getopt (argc, argv, "vhHg:")) != -1) {
+  while ((i = tgl_getopt (argc, argv, "vhHg:")) != -1) {
     switch (i) {
     case 'h':
       usage ();
@@ -3054,26 +3011,27 @@ int main (int argc, char **argv) {
       verbosity++;
       break;
     case 'H':
-      header ++;
+      header++;
       break;
     case 'g':
       assert (gen_what_cnt < 1000);
-      gen_what[gen_what_cnt ++] = optarg;
+      gen_what[gen_what_cnt++] = tgl_optarg;
       break;
     }
   }
 
-  if (argc != optind + 1) {
+  if (argc != tgl_optind + 1) {
     usage ();
   }
 
-  int fd = open (argv[optind], O_RDONLY | O_BINARY);
-  if (fd < 0) {
-    fprintf (stderr, "Can not open file '%s'. Error %s\n", argv[optind], strerror(errno));
+  FILE *f = fopen (argv[tgl_optind], "rb");
+  if (!f) {
+    fprintf (stderr, "Can not open file '%s'. Error %s\n", argv[tgl_optind], strerror(errno));
     exit (1);
   }
-  buf_size = read_all (fd, buf, (1 << 20));
-  if (fd == (1 << 20)) {
+  buf_size = fread (buf, 1, (1 << 20), f);
+  fclose (f);
+  if (buf_size == (1 << 20)) {
     fprintf (stderr, "Too big tlo file\n");
     exit (2);
   }

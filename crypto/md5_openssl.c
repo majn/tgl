@@ -20,7 +20,7 @@
 
 #include "config.h"
 
-#if !defined(TGL_AVOID_OPENSSL) && !defined(TGL_USE_COMMONCRYPTO)
+#ifdef TGL_USE_OPENSSL
 
 #include <openssl/md5.h>
 

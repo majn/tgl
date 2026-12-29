@@ -1,0 +1,31 @@
+# Generate auto/constants.h from scheme2.tl (replacement for gen_constants_h.awk).
+# Usage: cmake -DIN=... -DOUT=... -P gen_constants.cmake
+if(NOT DEFINED IN OR NOT DEFINED OUT)
+  message(FATAL_ERROR "gen_constants.cmake requires IN and OUT")
+endif()
+
+set(_out "/* Generated from scheme2.tl. */\n#ifndef CONSTANTS_H\n#define CONSTANTS_H\n")
+file(STRINGS "${IN}" _lines)
+
+foreach(_line IN LISTS _lines)
+  string(STRIP "${_line}" _line)
+  if(_line STREQUAL "")
+    continue()
+  endif()
+  string(REGEX MATCH "^[^ \t]+" _first "${_line}")
+  if(_first MATCHES "^([^#]+)#([^#]+)$")
+    set(_name "${CMAKE_MATCH_1}")
+    set(_magic "${CMAKE_MATCH_2}")
+    string(REGEX REPLACE "([ABCDEFGHIJKLMNOPQRSTUVWXYZ])" "_\\1" _mangled "${_name}")
+    string(REPLACE "." "_" _mangled "${_mangled}")
+    string(TOLOWER "${_mangled}" _lower)
+    if(DEFINED _seen_${_magic})
+      message(FATAL_ERROR "Duplicate magic ${_magic} for define ${_mangled} and ${_seen_${_magic}}")
+    endif()
+    set(_seen_${_magic} "${_mangled}")
+    string(APPEND _out "#define CODE_${_lower} 0x${_magic}\n")
+  endif()
+endforeach()
+
+string(APPEND _out "#endif\n")
+file(WRITE "${OUT}" "${_out}")

@@ -24,7 +24,6 @@
 
 #include <assert.h>
 #include <string.h>
-#include <strings.h>
 #include "tgl-structures.h"
 #include "mtproto-common.h"
 //#include "telegram.h"
@@ -2493,7 +2492,7 @@ int tgl_complete_user_list (struct tgl_state *TLS, int index, const char *text, 
     index ++;
   }
   if (index < TLS->peer_num) {
-    *R = strdup (TLS->Peers[index]->print_name);
+    *R = tstrdup (TLS->Peers[index]->print_name);
     assert (*R);
     return index;
   } else {
@@ -2507,7 +2506,7 @@ int tgl_complete_chat_list (struct tgl_state *TLS, int index, const char *text, 
     index ++;
   }
   if (index < TLS->peer_num) {
-    *R = strdup (TLS->Peers[index]->print_name);
+    *R = tstrdup (TLS->Peers[index]->print_name);
     assert (*R);
     return index;
   } else {
@@ -2521,7 +2520,7 @@ int tgl_complete_channel_list (struct tgl_state *TLS, int index, const char *tex
     index ++;
   }
   if (index < TLS->peer_num) {
-    *R = strdup (TLS->Peers[index]->print_name);
+    *R = tstrdup (TLS->Peers[index]->print_name);
     assert (*R);
     return index;
   } else {
@@ -2535,7 +2534,7 @@ int tgl_complete_encr_chat_list (struct tgl_state *TLS, int index, const char *t
     index ++;
   }
   if (index < TLS->peer_num) {
-    *R = strdup (TLS->Peers[index]->print_name);
+    *R = tstrdup (TLS->Peers[index]->print_name);
     assert (*R);
     return index;
   } else {
@@ -2549,7 +2548,7 @@ int tgl_complete_peer_list (struct tgl_state *TLS, int index, const char *text, 
     index ++;
   }
   if (index < TLS->peer_num) {
-    *R = strdup (TLS->Peers[index]->print_name);
+    *R = tstrdup (TLS->Peers[index]->print_name);
     assert (*R);
     return index;
   } else {

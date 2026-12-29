@@ -23,15 +23,12 @@
 #endif
 
 #define _FILE_OFFSET_BITS 64
+#include "tools.h"
 #include <errno.h>
 #include <string.h>
-#include <memory.h>
 #include <stdlib.h>
+#ifndef _WIN32
 #include <unistd.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#ifndef WIN32
 #include <sys/utsname.h>
 #endif
 
@@ -65,7 +62,7 @@
 #include "tgl-methods-in.h"
 #include "tgl-queries.h"
 
-void tgl_set_query_error (struct tgl_state *TLS, int error_code, const char *format, ...) __attribute__ ((format (printf, 3, 4)));
+void tgl_set_query_error (struct tgl_state *TLS, int error_code, const char *format, ...) TGL_PRINTF_ATTR (printf, 3, 4);
 
 #ifndef EPROTO
 // BSD doesn't define EPROTO, even though it is POSIX:
@@ -78,9 +75,6 @@ void tgl_set_query_error (struct tgl_state *TLS, int error_code, const char *for
 #endif
 
 
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
 
 static void out_peer_id (struct tgl_state *TLS, tgl_peer_id_t id);
 static struct query_methods send_msgs_methods;
@@ -94,7 +88,7 @@ struct messages_send_extra {
 #define QUERY_TIMEOUT 6.0
 
 struct send_file {
-  int fd;
+  FILE *fp;
   long long size;
   long long offset;
   int part_num;
@@ -533,7 +527,7 @@ void tgl_do_insert_header (struct tgl_state *TLS) {
       out_int (CODE_init_connection);
       out_int (0);  // flags
       out_int (TLS->app_id);
-      #ifndef WIN32
+      #ifndef _WIN32
   if (allow_send_linux_version) {
     struct utsname st;
     uname (&st);
@@ -1335,8 +1329,8 @@ void tgl_do_reply_message (struct tgl_state *TLS, tgl_message_id_t *_reply_id, c
 
 /* {{{ Send text file */
 void tgl_do_send_text (struct tgl_state *TLS, tgl_peer_id_t id, const char *file_name, unsigned long long flags, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, struct tgl_message *M), void *callback_extra) {
-  int fd = open (file_name, O_RDONLY | O_BINARY);
-  if (fd < 0) {
+  FILE *fp = fopen (file_name, "rb");
+  if (!fp) {
     tgl_set_query_error (TLS, EBADF, "Can not open file: %s", strerror(errno));
     if (callback) {
       callback (TLS, callback_extra, 0, NULL);
@@ -1344,10 +1338,10 @@ void tgl_do_send_text (struct tgl_state *TLS, tgl_peer_id_t id, const char *file
     return;
   }
   static char buf[(1 << 20) + 1];
-  int x = read (fd, buf, (1 << 20) + 1);
-  if (x < 0) {
+  int x = (int) fread (buf, 1, (1 << 20) + 1, fp);
+  if (ferror (fp)) {
     tgl_set_query_error (TLS, EBADF, "Can not read from file: %s", strerror(errno));
-    close (fd);
+    fclose (fp);
     if (callback) {
       callback (TLS, callback_extra, 0, NULL);
     }
@@ -1355,7 +1349,7 @@ void tgl_do_send_text (struct tgl_state *TLS, tgl_peer_id_t id, const char *file
   }
 
   assert (x >= 0);
-  close (fd);
+  fclose (fp);
   if (x == (1 << 20) + 1) {
     tgl_set_query_error (TLS, E2BIG, "text file is too big");
     if (callback) {
@@ -2119,7 +2113,7 @@ static void send_file_end (struct tgl_state *TLS, struct send_file *f, void *cal
 }
 
 static void send_part (struct tgl_state *TLS, struct send_file *f, void *callback, void *callback_extra) {
-  if (f->fd >= 0) {
+  if (f->fp) {
     if (!f->part_num) {
       TLS->cur_uploading_bytes += f->size;
     }
@@ -2135,7 +2129,7 @@ static void send_part (struct tgl_state *TLS, struct send_file *f, void *callbac
       out_int ((f->size + f->part_size - 1) / f->part_size);
     }
     static char buf[512 << 10];
-    int x = read (f->fd, buf, f->part_size);
+    int x = (int) fread (buf, 1, f->part_size, f->fp);
     assert (x > 0);
     f->offset += x;
     TLS->cur_uploaded_bytes += x;
@@ -2155,8 +2149,8 @@ static void send_part (struct tgl_state *TLS, struct send_file *f, void *callbac
     out_cstring (buf, x);
     vlogprintf (E_DEBUG, "offset=%" INT64_PRINTF_MODIFIER "d size=%" INT64_PRINTF_MODIFIER "d\n", f->offset, f->size);
     if (f->offset == f->size) {
-      close (f->fd);
-      f->fd = -1;
+      fclose (f->fp);
+      f->fp = NULL;
     } else {
       assert (f->part_size == x);
     }
@@ -2179,8 +2173,8 @@ static void send_file_thumb (struct tgl_state *TLS, struct send_file *f, const v
 
 
 static void _tgl_do_send_photo (struct tgl_state *TLS, tgl_peer_id_t to_id, const char *file_name, tgl_peer_id_t avatar, int w, int h, int duration, const void *thumb_data, int thumb_len, const char *caption, int caption_len, unsigned long long flags, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, struct tgl_message *M), void *callback_extra) {
-  int fd = open (file_name, O_RDONLY | O_BINARY);
-  if (fd < 0) {
+  FILE *fp = fopen (file_name, "rb");
+  if (!fp) {
     tgl_set_query_error (TLS, EBADF, "Can not open file: %s", strerror(errno));
     if (!avatar.peer_id) {
       if (callback) {
@@ -2193,12 +2187,12 @@ static void _tgl_do_send_photo (struct tgl_state *TLS, tgl_peer_id_t to_id, cons
     }
     return;
   }
-  struct stat buf;
-  fstat (fd, &buf);
-  long long size = buf.st_size;
+  fseek (fp, 0, SEEK_END);
+  long long size = tgl_ftell (fp);
+  rewind (fp);
   if (size <= 0) {
     tgl_set_query_error (TLS, EBADF, "File is empty");
-    close (fd);
+    fclose (fp);
     if (!avatar.peer_id) {
       if (callback) {
         callback (TLS, callback_extra, 0, 0);
@@ -2211,7 +2205,7 @@ static void _tgl_do_send_photo (struct tgl_state *TLS, tgl_peer_id_t to_id, cons
     return;
   }
   struct send_file *f = talloc0 (sizeof (*f));
-  f->fd = fd;
+  f->fp = fp;
   f->size = size;
   f->offset = 0;
   f->part_num = 0;
@@ -2229,7 +2223,7 @@ static void _tgl_do_send_photo (struct tgl_state *TLS, tgl_peer_id_t to_id, cons
   }
 
   if (f->part_size > (512 << 10)) {
-    close (fd);
+    fclose (fp);
     tgl_set_query_error (TLS, E2BIG, "File is too big");
     tfree (f, sizeof (*f));
     if (!avatar.peer_id) {
@@ -3253,7 +3247,7 @@ struct download {
   int local_id;
   int dc;
   int next;
-  int fd;		//opened internally, closed on completion
+  FILE *fp;		//opened internally, closed on completion
   char *name;		//allocated internally, freed on completion
   char *ext;		//allocated by caller [optional], freed on completion
   long long id;
@@ -3269,9 +3263,9 @@ struct download {
 
 //Frees temporary fields in the download structure and resets it to caller-provided state
 static void download_reset(struct download *D) {
-  if (D->fd >= 0) {
-    close (D->fd);
-    D->fd = -1;
+  if (D->fp) {
+    fclose (D->fp);
+    D->fp = NULL;
   }
 
   tfree_str (D->name); //since its auto-selected
@@ -3319,9 +3313,9 @@ static int download_on_answer (struct tgl_state *TLS, struct query *q, void *DD)
   struct tl_ds_upload_file *DS_UF = DD;
 
   struct download *D = q->extra;
-  if (D->fd == -1) {
-    D->fd = open (D->name, O_CREAT | O_WRONLY | O_BINARY, 0640);
-    if (D->fd < 0) {
+  if (!D->fp) {
+    D->fp = fopen (D->name, D->offset ? "ab" : "wb");
+    if (!D->fp) {
       tgl_set_query_error (TLS, EBADF, "Can not open file for writing: %s", strerror(errno));
       if (q->callback) {
         ((void (*)(struct tgl_state *, void *, int, char *))q->callback) (TLS, q->callback_extra, 0, NULL);
@@ -3354,9 +3348,9 @@ static int download_on_answer (struct tgl_state *TLS, struct query *q, void *DD)
     if (len > D->size - D->offset) {
       len = D->size - D->offset;
     }
-    assert (write (D->fd, ptr, len) == len);
+    assert (fwrite (ptr, 1, len, D->fp) == (size_t) len);
   } else {
-    assert (write (D->fd, DS_UF->bytes->data, len) == len);
+    assert (fwrite (DS_UF->bytes->data, 1, len, D->fp) == (size_t) len);
   }
 
   D->offset += len;
@@ -3465,9 +3459,11 @@ static void download_next_part (struct tgl_state *TLS, struct download *D, void 
       assert (0);
     }
     D->name = tstrdup (buf);
-    struct stat st;
-    if (stat (buf, &st) >= 0) {
-      D->offset = st.st_size;
+    FILE *existing = fopen (buf, "rb");
+    if (existing) {
+      fseek (existing, 0, SEEK_END);
+      D->offset = (int) tgl_ftell (existing);
+      fclose (existing);
       if (D->offset >= D->size) {
         TLS->cur_downloading_bytes += D->size;
         TLS->cur_downloaded_bytes += D->offset;
@@ -3556,7 +3552,7 @@ void tgl_do_load_photo_size (struct tgl_state *TLS, struct tgl_photo_size *P, vo
     }
     D->thumb_size = tstrdup (P->type ? P->type : "x");
     D->name = 0;
-    D->fd = -1;
+    D->fp = NULL;
     download_next_part (TLS, D, callback, callback_extra);
     return;
   }
@@ -3579,7 +3575,7 @@ void tgl_do_load_photo_size (struct tgl_state *TLS, struct tgl_photo_size *P, vo
   D->local_id = P->loc.local_id;
   D->secret = P->loc.secret;
   D->name = 0;
-  D->fd = -1;
+  D->fp = NULL;
   download_next_part (TLS, D, callback, callback_extra);
 }
 
@@ -3602,7 +3598,7 @@ void tgl_do_load_file_location (struct tgl_state *TLS, struct tgl_file_location 
   D->local_id = P->local_id;
   D->secret = P->secret;
   D->name = 0;
-  D->fd = -1;
+  D->fp = NULL;
   download_next_part (TLS, D, callback, callback_extra);
 }
 
@@ -3648,7 +3644,7 @@ void tgl_do_load_document_thumb (struct tgl_state *TLS, struct tgl_document *vid
   D->id = video->id;
   D->access_hash = video->access_hash;
   D->dc = video->dc_id;
-  D->fd = -1;
+  D->fp = NULL;
   D->file_reference_len = video->file_reference_len;
   if (video->file_reference && video->file_reference_len > 0) {
     D->file_reference = talloc (video->file_reference_len);
@@ -3675,7 +3671,7 @@ static void _tgl_do_load_document (struct tgl_state *TLS, struct tgl_document *V
   D->access_hash = V->access_hash;
   D->dc = V->dc_id;
   D->name = 0;
-  D->fd = -1;
+  D->fp = NULL;
   D->file_reference_len = V->file_reference_len;
   if (V->file_reference && V->file_reference_len > 0) {
     D->file_reference = talloc (V->file_reference_len);
@@ -3724,7 +3720,7 @@ void tgl_do_load_encr_document (struct tgl_state *TLS, struct tgl_encr_document 
   D->access_hash = V->access_hash;
   D->dc = V->dc_id;
   D->name = 0;
-  D->fd = -1;
+  D->fp = NULL;
   D->key = V->key;
   D->iv = talloc (32);
   memcpy (D->iv, V->iv, 32);

@@ -1,6 +1,7 @@
 #include <assert.h>
 
 #include "config.h"
+#include "tools.h"
 
 #define IN_AUTOCOMPLETE_H
 #include "auto-static-store.c"
@@ -12,7 +13,7 @@ static int (*autocomplete_fun)(const char *, int, int, char **);
 
 static void set_autocomplete_string (const char *s) {
   if (autocomplete_string) { free (autocomplete_string); }
-  autocomplete_string = strdup (s);
+  autocomplete_string = tstrdup (s);
   assert (autocomplete_string);
   autocomplete_mode = 1;
 }
@@ -60,7 +61,7 @@ int tglf_extf_autocomplete (struct tgl_state *TLS, const char *text, int text_le
     if (index >= 0) { return -1; }
     index = 0;
     if (!strncmp (text, autocomplete_string, len)) {
-      *R = strdup (autocomplete_string);
+      *R = tstrdup (autocomplete_string);
       assert (*R);
       return index;
     } else {

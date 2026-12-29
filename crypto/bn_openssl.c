@@ -19,8 +19,9 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
-#if !defined(TGL_AVOID_OPENSSL) && !defined(TGL_USE_COMMONCRYPTO)
+#ifdef TGL_USE_OPENSSL
 
 #include <assert.h>
 
@@ -89,17 +90,17 @@ int TGLC_bn_num_bits (const TGLC_bn *a) {
 
 void TGLC_bn_sub (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b) {
   int res = BN_sub (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b));
-  assert (res);
+  ensure (res);
 }
 
 void TGLC_bn_add (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b) {
   int res = BN_add (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b));
-  assert (res);
+  ensure (res);
 }
 
 void TGLC_bn_mul (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b, TGLC_bn_ctx *ctx) {
   int res = BN_mul (unwrap_bn (r), unwrap_bn (a), unwrap_bn (b), unwrap_bn_ctx (ctx));
-  assert (res);
+  ensure (res);
 }
 
 int TGLC_bn_mod_mul (TGLC_bn *r, const TGLC_bn *a, const TGLC_bn *b, const TGLC_bn *m, TGLC_bn_ctx *ctx) {

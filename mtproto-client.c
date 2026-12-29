@@ -31,18 +31,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/types.h>
-#ifdef WIN32
-#include <winsock2.h>
-#else
-#include <netdb.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#endif
 #include "crypto/rand.h"
 #include "crypto/rsa_pem.h"
 #include "crypto/sha.h"
@@ -64,6 +52,7 @@
 #include "auto.h"
 #include "tgl-methods-in.h"
 
+#include "tools.h"
 #include "mtproto-common.h"
 #include "mtproto-key.h"
 

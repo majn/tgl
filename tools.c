@@ -24,6 +24,7 @@
 
 #define _GNU_SOURCE
 
+#include "tools.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,55 +32,17 @@
 #include "crypto/rand.h"
 #include <zlib.h>
 #include <time.h>
+#ifndef _WIN32
 #include <sys/time.h>
+#endif
 
 //#include "interface.h"
-#include "tools.h"
 
 #ifdef __APPLE__
 #include <mach/clock.h>
 #include <mach/mach.h>
 #endif
 
-#ifndef CLOCK_REALTIME
-#define CLOCK_REALTIME 0
-#define CLOCK_MONOTONIC 1
-#endif
-
-#ifdef WIN32
-#include <winsock2.h>
-#include <windows.h>
-#if __MINGW64_VERSION_MAJOR < 8
-/* Starting with MinGW 8.0.0, it already defines this function. */
-int vasprintf(char ** __restrict__ ret,
-                      const char * __restrict__ format,
-                      va_list ap) {
-  int len;
-  /* Get Length */
-  len = _vsnprintf(NULL,0,format,ap);
-  if (len < 0) return -1;
-  /* +1 for \0 terminator. */
-  *ret = malloc(len + 1);
-  /* Check malloc fail*/
-  if (!*ret) return -1;
-  /* Write String */
-  _vsnprintf(*ret,len+1,format,ap);
-  /* Terminate explicitly */
-  (*ret)[len] = '\0';
-  return len;
-}
-#endif
-
-int clock_gettime(int ignored, struct timespec *spec)      
-{
-  __int64 wintime;
-  GetSystemTimeAsFileTime((FILETIME*)&wintime);
-  wintime      -= 116444736000000000;  //1jan1601 to 1jan1970
-  spec->tv_sec  = wintime / 10000000;           //seconds
-  spec->tv_nsec = wintime % 10000000 *100;      //nano-seconds
-  return 0;
-}
-#endif
 
 #ifdef VALGRIND_FIXES
 #include "valgrind/memcheck.h"
@@ -95,6 +58,20 @@ static int free_blocks_cnt;
 
 static long long total_allocated_bytes;
 
+#if defined(_MSC_VER)
+void logprintf (const char *format, ...);
+void tgl_default_logprintf (const char *format, ...) {
+  va_list ap;
+  va_start (ap, format);
+  vfprintf (stdout, format, ap);
+  va_end (ap);
+}
+#ifdef _M_IX86
+#pragma comment(linker, "/alternatename:_logprintf=_tgl_default_logprintf")
+#else
+#pragma comment(linker, "/alternatename:logprintf=tgl_default_logprintf")
+#endif
+#else
 void logprintf (const char *format, ...) __attribute__ ((format (printf, 1, 2), weak));
 void logprintf (const char *format, ...) {
   va_list ap;
@@ -102,6 +79,7 @@ void logprintf (const char *format, ...) {
   vfprintf (stdout, format, ap);
   va_end (ap);
 }
+#endif
 
 //extern int verbosity;
 
@@ -117,46 +95,53 @@ int tgl_snprintf (char *buf, int len, const char *format, ...) {
 }
 
 int tgl_asprintf (char **res, const char *format, ...) {
-  va_list ap;
+  va_list ap, ap2;
   va_start (ap, format);
-  int r = vasprintf (res, format, ap);
+  va_copy (ap2, ap);
+  int r = vsnprintf (NULL, 0, format, ap2);
+  va_end (ap2);
   assert (r >= 0);
+  char *buf = malloc ((size_t) r + 1);
+  ensure_ptr (buf);
+  vsnprintf (buf, (size_t) r + 1, format, ap);
   va_end (ap);
-  void *rs = talloc (strlen (*res) + 1);
-  memcpy (rs, *res, strlen (*res) + 1);
-  free (*res);
+  void *rs = talloc ((size_t) r + 1);
+  memcpy (rs, buf, (size_t) r + 1);
+  free (buf);
   *res = rs;
   return r;
 }
 
-void tgl_free_debug (void *ptr, int size __attribute__ ((unused))) {
+void tgl_free_debug (void *ptr, int size) {
+  (void) size;
   if (!ptr) {
     assert (!size);
     return;
   }
+  unsigned char *p = (unsigned char *) ptr;
   total_allocated_bytes -= size;
-  ptr -= RES_PRE;
-  if (size != (int)((*(int *)ptr) ^ 0xbedabeda)) {
-    logprintf ("size = %d, ptr = %d\n", size, (*(int *)ptr) ^ 0xbedabeda);
+  p -= RES_PRE;
+  if (size != (int)((*(int *)p) ^ 0xbedabeda)) {
+    logprintf ("size = %d, ptr = %d\n", size, (*(int *)p) ^ 0xbedabeda);
   }
-  assert (*(int *)ptr == (int)((size) ^ 0xbedabeda));
-  assert (*(int *)(ptr + RES_PRE + size) == (int)((size) ^ 0x7bed7bed));
-  assert (*(int *)(ptr + 4) == size);
-  int block_num = *(int *)(ptr + 4 + RES_PRE + size);
+  assert (*(int *)p == (int)((size) ^ 0xbedabeda));
+  assert (*(int *)(p + RES_PRE + size) == (int)((size) ^ 0x7bed7bed));
+  assert (*(int *)(p + 4) == size);
+  int block_num = *(int *)(p + 4 + RES_PRE + size);
   if (block_num >= used_blocks) {
     logprintf ("block_num = %d, used = %d\n", block_num, used_blocks);
   }
   assert (block_num < used_blocks);
   if (block_num < used_blocks - 1) {
-    void *p = blocks[used_blocks - 1];
-    int s = (*(int *)p) ^ 0xbedabeda;
-    *(int *)(p + 4 + RES_PRE + s) = block_num;
-    blocks[block_num] = p;
+    unsigned char *q = (unsigned char *) blocks[used_blocks - 1];
+    int s = (*(int *)q) ^ 0xbedabeda;
+    *(int *)(q + 4 + RES_PRE + s) = block_num;
+    blocks[block_num] = q;
   }
   blocks[--used_blocks] = 0;
-  memset (ptr, 0, size + RES_PRE + RES_AFTER);
-  *(int *)ptr = size + 12;
-  free_blocks[free_blocks_cnt ++] = ptr;
+  memset (p, 0, size + RES_PRE + RES_AFTER);
+  *(int *)p = size + 12;
+  free_blocks[free_blocks_cnt ++] = p;
 }
 
 void tgl_free_release (void *ptr, int size) {
@@ -167,7 +152,8 @@ void tgl_free_release (void *ptr, int size) {
 
 
 
-void *tgl_realloc_debug (void *ptr, size_t old_size __attribute__ ((unused)), size_t size) {
+void *tgl_realloc_debug (void *ptr, size_t old_size, size_t size) {
+  (void) old_size;
   void *p = talloc (size);
   memcpy (p, ptr, size >= old_size ? old_size : size); 
   if (ptr) {
@@ -178,7 +164,8 @@ void *tgl_realloc_debug (void *ptr, size_t old_size __attribute__ ((unused)), si
   return p;
 }
 
-void *tgl_realloc_release (void *ptr, size_t old_size __attribute__ ((unused)), size_t size) {
+void *tgl_realloc_release (void *ptr, size_t old_size, size_t size) {
+  (void) old_size;
   total_allocated_bytes += (size - old_size);
   void *p = realloc (ptr, size);
   ensure_ptr (p);
@@ -187,7 +174,7 @@ void *tgl_realloc_release (void *ptr, size_t old_size __attribute__ ((unused)), 
 
 void *tgl_alloc_debug (size_t size) {
   total_allocated_bytes += size;
-  void *p = malloc (size + RES_PRE + RES_AFTER);
+  unsigned char *p = (unsigned char *) malloc (size + RES_PRE + RES_AFTER);
   ensure_ptr (p);
   *(int *)p = size ^ 0xbedabeda;
   *(int *)(p + 4) = size;
@@ -258,23 +245,23 @@ int tgl_inflate (void *input, int ilen, void *output, int olen) {
 void tgl_check_debug (void) {
   int i;
   for (i = 0; i < used_blocks; i++) {
-    void *ptr = blocks[i];
+    unsigned char *ptr = (unsigned char *) blocks[i];
     int size = (*(int *)ptr) ^ 0xbedabeda;
     if (!(*(int *)(ptr + 4) == size) || 
         !(*(int *)(ptr + RES_PRE + size) == (size ^ 0x7bed7bed)) ||
         !(*(int *)(ptr + RES_PRE + 4 + size) == i)) {
-      logprintf ("Bad block at address %p (size %d, num %d)\n", ptr, size, i);
+      logprintf ("Bad block at address %p (size %d, num %d)\n", (void *) ptr, size, i);
       assert (0 && "Bad block");
     }
   }
   for (i = 0; i < free_blocks_cnt; i++) {
-    void *ptr = free_blocks[i];
+    unsigned char *ptr = (unsigned char *) free_blocks[i];
     int l = *(int *)ptr;
     int j = 0;
     for (j = 0; j < l; j++) {
       if (*(char *)(ptr + 4 + j)) {
         hexdump (ptr + 8, ptr + 8 + l + ((-l) & 3)); 
-        logprintf ("Used freed memory size = %d. ptr = %p\n", l + 4 - RES_PRE - RES_AFTER, ptr);
+        logprintf ("Used freed memory size = %d. ptr = %p\n", l + 4 - RES_PRE - RES_AFTER, (void *) ptr);
         assert (0);
       }
     }
@@ -283,14 +270,15 @@ void tgl_check_debug (void) {
 }
 
 void tgl_exists_debug (void *ptr, int size) {
-  ptr -= RES_PRE;
-  if (size != (int)((*(int *)ptr) ^ 0xbedabeda)) {
-    logprintf ("size = %d, ptr = %d\n", size, (*(int *)ptr) ^ 0xbedabeda);
+  unsigned char *p = (unsigned char *) ptr;
+  p -= RES_PRE;
+  if (size != (int)((*(int *)p) ^ 0xbedabeda)) {
+    logprintf ("size = %d, ptr = %d\n", size, (*(int *)p) ^ 0xbedabeda);
   }
-  assert (*(int *)ptr == (int)((size) ^ 0xbedabeda));
-  assert (*(int *)(ptr + RES_PRE + size) == (int)((size) ^ 0x7bed7bed));
-  assert (*(int *)(ptr + 4) == size);
-  int block_num = *(int *)(ptr + 4 + RES_PRE + size);
+  assert (*(int *)p == (int)((size) ^ 0xbedabeda));
+  assert (*(int *)(p + RES_PRE + size) == (int)((size) ^ 0x7bed7bed));
+  assert (*(int *)(p + 4) == size);
+  int block_num = *(int *)(p + 4 + RES_PRE + size);
   if (block_num >= used_blocks) {
     logprintf ("block_num = %d, used = %d\n", block_num, used_blocks);
   }
@@ -299,6 +287,74 @@ void tgl_exists_debug (void *ptr, int size) {
 
 void tgl_exists_release (void *ptr, int size) {}
 void tgl_check_release (void) {}
+
+#ifdef _WIN32
+static INIT_ONCE tgl_qpc_init_once = INIT_ONCE_STATIC_INIT;
+static LARGE_INTEGER tgl_qpc_freq;
+static LARGE_INTEGER tgl_qpc_start;
+
+static BOOL CALLBACK tgl_qpc_init_cb (PINIT_ONCE once, PVOID param, PVOID *ctx) {
+  (void) once;
+  (void) param;
+  (void) ctx;
+  QueryPerformanceFrequency (&tgl_qpc_freq);
+  QueryPerformanceCounter (&tgl_qpc_start);
+  return TRUE;
+}
+#endif
+
+char *tgl_optarg = NULL;
+int tgl_optind = 1;
+int tgl_opterr = 1;
+int tgl_optopt = 0;
+
+int tgl_getopt (int argc, char *const argv[], const char *optstring) {
+  static const char *place = "";
+  const char *oli;
+  int c;
+  if (!*place) {
+    if (tgl_optind >= argc || argv[tgl_optind][0] != '-' || argv[tgl_optind][1] == '\0') {
+      return -1;
+    }
+    if (strcmp (argv[tgl_optind], "--") == 0) {
+      tgl_optind++;
+      return -1;
+    }
+    place = argv[tgl_optind] + 1;
+  }
+  c = (unsigned char) *place++;
+  tgl_optopt = c;
+  oli = strchr (optstring, c);
+  if (!oli || c == ':') {
+    if (tgl_opterr) {
+      fprintf (stderr, "%s: illegal option -- %c\n", argv[0], c);
+    }
+    if (!*place) { tgl_optind++; }
+    return '?';
+  }
+  if (oli[1] == ':') {
+    if (*place) {
+      tgl_optarg = (char *) place;
+      tgl_optind++;
+      place = "";
+    } else if (tgl_optind + 1 < argc) {
+      tgl_optarg = argv[++tgl_optind];
+      tgl_optind++;
+      place = "";
+    } else {
+      if (tgl_opterr) {
+        fprintf (stderr, "%s: option requires an argument -- %c\n", argv[0], c);
+      }
+      tgl_optind++;
+      place = "";
+      return '?';
+    }
+  } else {
+    tgl_optarg = NULL;
+    if (!*place) { tgl_optind++; }
+  }
+  return c;
+}
 
 void tgl_my_clock_gettime (int clock_id, struct timespec *T) {
 #ifdef __APPLE__
@@ -310,6 +366,22 @@ void tgl_my_clock_gettime (int clock_id, struct timespec *T) {
   mach_port_deallocate(mach_task_self(), cclock);
   T->tv_sec = mts.tv_sec;
   T->tv_nsec = mts.tv_nsec;
+#elif defined(_WIN32)
+  if (clock_id == CLOCK_MONOTONIC) {
+    LARGE_INTEGER now;
+    LONGLONG ticks;
+    InitOnceExecuteOnce (&tgl_qpc_init_once, tgl_qpc_init_cb, NULL, NULL);
+    QueryPerformanceCounter (&now);
+    ticks = now.QuadPart - tgl_qpc_start.QuadPart;
+    T->tv_sec = (time_t) (ticks / tgl_qpc_freq.QuadPart);
+    T->tv_nsec = (long) ((ticks % tgl_qpc_freq.QuadPart) * 1000000000LL / tgl_qpc_freq.QuadPart);
+  } else {
+    ULARGE_INTEGER t;
+    GetSystemTimeAsFileTime ((FILETIME *) &t);
+    t.QuadPart -= 116444736000000000ULL;
+    T->tv_sec = (time_t) (t.QuadPart / 10000000ULL);
+    T->tv_nsec = (long) ((t.QuadPart % 10000000ULL) * 100ULL);
+  }
 #else
   assert (clock_gettime(clock_id, T) >= 0);
 #endif

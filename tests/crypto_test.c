@@ -324,6 +324,8 @@ int main (void) {
   printf ("crypto backend: CommonCrypto/CoreCrypto\n");
 #elif defined(TGL_AVOID_OPENSSL)
   printf ("crypto backend: libgcrypt\n");
+#elif defined(TGL_USE_CNG)
+  printf ("crypto backend: Windows CNG\n");
 #else
   printf ("crypto backend: OpenSSL\n");
 #endif

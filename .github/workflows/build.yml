@@ -42,15 +42,31 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libgcrypt20-dev zlib1g-dev pkg-config
+          sudo apt-get install -y libssl-dev libgcrypt20-dev zlib1g-dev pkg-config ninja-build
       - name: Configure
         run: |
-          if [ "${{ matrix.crypto }}" = "gcrypt" ]; then
-            ./configure --disable-openssl
-          else
-            ./configure
-          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DTGL_CRYPTO=$(echo "${{ matrix.crypto }}" | tr '[:lower:]' '[:upper:]')
       - name: Build
-        run: make -j"$(getconf _NPROCESSORS_ONLN)"
+        run: cmake --build build --parallel
       - name: Test
-        run: make check
+        run: ctest --test-dir build --output-on-failure
+
+  windows-cng:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_ROOT/vcpkg.exe" install libtommath:x64-windows zlib:x64-windows
+          "$env:VCPKG_ROOT/installed/x64-windows/bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S . -B build -A x64 -DTGL_CRYPTO=CNG
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+      - name: Build
+        run: cmake --build build --config RelWithDebInfo --parallel
+      - name: Test
+        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure

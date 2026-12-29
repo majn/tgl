@@ -17,6 +17,7 @@
 */
 
 #include "config.h"
+#include "tools.h"
 
 #ifdef TGL_USE_COMMONCRYPTO
 
@@ -42,16 +43,16 @@ struct TGLC_sha256_ctx {
 TGLC_sha256_ctx *TGLC_sha256_ctx_new (void) {
   TGLC_sha256_ctx *ret = malloc (sizeof (*ret));
   if (!ret) { return NULL; }
-  assert (CC_SHA256_Init (&ret->ctx));
+  ensure (CC_SHA256_Init (&ret->ctx));
   return ret;
 }
 
 void TGLC_sha256_ctx_update (TGLC_sha256_ctx *ctx, const unsigned char *d, size_t n) {
-  assert (CC_SHA256_Update (&ctx->ctx, d, (CC_LONG) n));
+  ensure (CC_SHA256_Update (&ctx->ctx, d, (CC_LONG) n));
 }
 
 void TGLC_sha256_ctx_final (TGLC_sha256_ctx *ctx, unsigned char md[32]) {
-  assert (CC_SHA256_Final (md, &ctx->ctx));
+  ensure (CC_SHA256_Final (md, &ctx->ctx));
 }
 
 void TGLC_sha256_ctx_free (TGLC_sha256_ctx *ctx) {

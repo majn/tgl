@@ -1,8 +1,7 @@
 #include "config.h"
-#include "crypto/bn.h"
-#include "tl-parser/portable_endian.h"
-#include "tgl.h"
 #include "tools.h"
+#include "crypto/bn.h"
+#include "tgl.h"
 #include "mtproto-utils.h"
 
 static unsigned long long gcd (unsigned long long a, unsigned long long b) {
@@ -100,7 +99,7 @@ static unsigned long long BN2ull (TGLC_bn *b) {
   } else if (sizeof (unsigned long long) == 8) {
     unsigned long long tmp;
     TGLC_bn_bn2bin (b, (unsigned char *) &tmp);
-    return be64toh (tmp);
+    return tgl_be64toh (tmp);
   } else {
     assert (0);
   }
@@ -110,7 +109,7 @@ static void ull2BN (TGLC_bn *b, unsigned long long val) {
   if (sizeof (unsigned long) == 8 || val < (1ll << 32)) {
     TGLC_bn_set_word (b, val);
   } else if (sizeof (unsigned long long) == 8) {
-    val = htobe64(val);
+    val = tgl_htobe64 (val);
     TGLC_bn_bin2bn ((unsigned char *) &val, 8, b);
   } else {
     assert (0);

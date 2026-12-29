@@ -27,13 +27,6 @@
 #include <stdio.h>
 #include <assert.h>
 
-
-#if defined(_MSC_VER) || defined(__MINGW32__)
-#define INT64_PRINTF_MODIFIER "I64"
-#else
-#define INT64_PRINTF_MODIFIER "ll"
-#endif
-
 //#include "interface.h"
 #include "tools.h"
 #include "auto/constants.h"
@@ -353,7 +346,7 @@ static inline void fetch256 (void *buf) {
   assert (l >= 0);
   char *s = fetch_str (l);
   if (l < 256) {
-    memcpy (buf + 256 - l, s, l);
+    memcpy ((char *) buf + 256 - l, s, l);
     memset (buf, 0, 256 - l);
   } else {
     memcpy (buf, s + (l - 256), 256);
@@ -399,9 +392,4 @@ static inline void hexdump_in (void) {
 static inline void hexdump_out (void) {
   hexdump (packet_buffer, packet_ptr);
 }*/
-
-#ifndef CLOCK_REALTIME
-#define CLOCK_REALTIME 0
-#define CLOCK_MONOTONIC 1
-#endif
 #endif

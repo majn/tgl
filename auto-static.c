@@ -53,7 +53,7 @@ static int (*autocomplete_fun)(const char *, int, int, char **);
 
 static void set_autocomplete_string (const char *s) {
   if (autocomplete_string) { free (autocomplete_string); }
-  autocomplete_string = strdup (s);
+  autocomplete_string = tstrdup (s);
   assert (autocomplete_string);
   autocomplete_mode = 1;
 }
@@ -118,7 +118,7 @@ static struct paramed_type *paramed_type_dup (struct paramed_type *P) {
   R->type = malloc (sizeof (*R->type));
   assert (R->type);
   memcpy (R->type, P->type, sizeof (*P->type)); 
-  R->type->id = strdup (P->type->id);
+  R->type->id = tstrdup (P->type->id);
   assert (R->type->id);
 
   if (P->type->params_num) {
@@ -314,7 +314,7 @@ int tglf_extf_autocomplete (struct tgl_state *TLS, const char *text, int text_le
     if (index >= 0) { return -1; }
     index = 0;
     if (!strncmp (text, autocomplete_string, len)) {
-      *R = strdup (autocomplete_string);
+      *R = tstrdup (autocomplete_string);
       assert (*R);
       return index;
     } else {

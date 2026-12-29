@@ -22,6 +22,7 @@
 #define CRYPTO_META_H_
 
 #include <assert.h>
+#include "tools.h"
 
 /* All this wrapping/unwrapping solves a fundamental problem:
  * - The libtgl implementation wants access to the TGLC_* types.
@@ -47,9 +48,9 @@
  */
 #define TGLC_WRAPPER_ASSOC(NAME,CORE)                                          \
   static TGLC_ ## NAME *wrap_ ## NAME (const CORE *p)                          \
-                              __attribute__ ((unused));                        \
+                              TGL_UNUSED;                                         \
   static CORE *unwrap_ ## NAME (const TGLC_ ## NAME *p)                        \
-                              __attribute__ ((unused));                        \
+                              TGL_UNUSED;                                         \
   static CORE *unwrap_ ## NAME (const TGLC_ ## NAME *p) {                      \
     return (CORE *)p;                                                          \
   }                                                                            \

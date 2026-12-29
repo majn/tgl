@@ -1,6 +1,7 @@
 #include <assert.h>
 
 #include "config.h"
+#include "tools.h"
 
 static int cur_token_len;
 static char *cur_token;
@@ -217,7 +218,7 @@ static struct paramed_type *paramed_type_dup (struct paramed_type *P) {
   R->type = malloc (sizeof (*R->type));
   assert (R->type);
   memcpy (R->type, P->type, sizeof (*P->type)); 
-  R->type->id = strdup (P->type->id);
+  R->type->id = tstrdup (P->type->id);
   assert (R->type->id);
 
   if (P->type->params_num) {
