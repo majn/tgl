@@ -3063,7 +3063,11 @@ void _tgl_do_channel_get_members  (struct tgl_state *TLS, struct channel_get_mem
     break;
   }
   out_int (E->offset);
-  out_int (E->limit);
+  int limit = E->limit - E->count;
+  if (limit > 200) {
+    limit = 200;
+  }
+  out_int (limit);
   out_long (0); /* hash */
 
   tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &channels_get_members_methods, E, callback, callback_extra);
