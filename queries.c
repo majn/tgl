@@ -1041,6 +1041,41 @@ void tgl_do_update_contact_list (struct tgl_state *TLS, void (*callback) (struct
 }
 /* }}} */
 
+/* {{{ Get contact statuses */
+static int get_contact_statuses_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
+  struct tl_ds_vector *DS_V = D;
+  int n = (DS_V && DS_V->f1) ? *DS_V->f1 : 0;
+  int i;
+  for (i = 0; DS_V && DS_V->f2 && i < n; i++) {
+    struct tl_ds_contact_status *DS_CS = DS_V->f2[i];
+    if (!DS_CS || !DS_CS->user_id || !DS_CS->status) {
+      continue;
+    }
+    tgl_peer_t *P = tgl_peer_get (TLS, TGL_MK_USER (DS_LVAL (DS_CS->user_id)));
+    if (P) {
+      tglf_fetch_user_status (TLS, &P->user.status, &P->user, DS_CS->status);
+    }
+  }
+  if (q->callback) {
+    ((void (*)(struct tgl_state *, void *, int))q->callback) (TLS, q->callback_extra, 1);
+  }
+  return 0;
+}
+
+static struct query_methods get_contact_statuses_methods = {
+  .on_answer = get_contact_statuses_on_answer,
+  .on_error = q_void_on_error,
+  .type = TYPE_TO_PARAM_1 (vector, TYPE_TO_PARAM (contact_status)),
+  .name = "get contact statuses"
+};
+
+void tgl_do_get_contact_statuses (struct tgl_state *TLS, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra) {
+  clear_packet ();
+  out_int (CODE_contacts_get_statuses);
+  tglq_send_query (TLS, TLS->DC_working, packet_ptr - packet_buffer, packet_buffer, &get_contact_statuses_methods, 0, callback, callback_extra);
+}
+/* }}} */
+
 /* {{{ Send msg (plain text) */
 static int msg_send_on_answer (struct tgl_state *TLS, struct query *q, void *D) {
   struct tl_ds_updates *DS_U = D;

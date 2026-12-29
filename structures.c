@@ -197,9 +197,7 @@ int tglf_fetch_user_status (struct tgl_state *TLS, struct tgl_user_status *S, st
     {
       if (S->online != 1) {
         S->when = DS_LVAL (DS_US->expires);
-        if (S->online) {
-          tgl_insert_status_update (TLS, U);
-        }
+        tgl_insert_status_update (TLS, U);
         tgl_insert_status_expire (TLS, U);
         S->online = 1;
       } else {
@@ -213,9 +211,7 @@ int tglf_fetch_user_status (struct tgl_state *TLS, struct tgl_user_status *S, st
     break;
   case CODE_user_status_offline:
     if (S->online != -1) {
-      if (S->online) {
-        tgl_insert_status_update (TLS, U);
-      }
+      tgl_insert_status_update (TLS, U);
       if (S->online == 1) {
         tgl_remove_status_expire (TLS, U);
       }
@@ -225,9 +221,7 @@ int tglf_fetch_user_status (struct tgl_state *TLS, struct tgl_user_status *S, st
     break;
   case CODE_user_status_recently:
     if (S->online != -2) {
-      if (S->online) {
-        tgl_insert_status_update (TLS, U);
-      }
+      tgl_insert_status_update (TLS, U);
       if (S->online == 1) {
         tgl_remove_status_expire (TLS, U);
       }
@@ -236,9 +230,7 @@ int tglf_fetch_user_status (struct tgl_state *TLS, struct tgl_user_status *S, st
     break;
   case CODE_user_status_last_week:
     if (S->online != -3) {
-      if (S->online) {
-        tgl_insert_status_update (TLS, U);
-      }
+      tgl_insert_status_update (TLS, U);
       if (S->online == 1) {
         tgl_remove_status_expire (TLS, U);
       }
@@ -247,14 +239,22 @@ int tglf_fetch_user_status (struct tgl_state *TLS, struct tgl_user_status *S, st
     break;
   case CODE_user_status_last_month:
     if (S->online != -4) {
-      if (S->online) {
-        tgl_insert_status_update (TLS, U);
-      }
+      tgl_insert_status_update (TLS, U);
       if (S->online == 1) {
         tgl_remove_status_expire (TLS, U);
       }
     }
     S->online = -4;
+    break;
+  case CODE_user_status_hidden:
+    if (S->online) {
+      tgl_insert_status_update (TLS, U);
+      if (S->online == 1) {
+        tgl_remove_status_expire (TLS, U);
+      }
+    }
+    S->online = 0;
+    S->when = 0;
     break;
   default:
     assert (0);

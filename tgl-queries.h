@@ -224,6 +224,9 @@ void tgl_do_contact_search (struct tgl_state *TLS, const char *name, int name_le
 // requests contact list
 void tgl_do_update_contact_list (struct tgl_state *TLS, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success, int size, struct tgl_user *contacts[]), void *callback_extra);
 
+// requests statuses (including last seen) for all contacts
+void tgl_do_get_contact_statuses (struct tgl_state *TLS, void (*callback)(struct tgl_state *TLS, void *callback_extra, int success), void *callback_extra);
+
 /* }}} */
 
 /* {{{ WORKING WITH ONE DIALOG */
